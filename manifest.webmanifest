@@ -1,0 +1,17 @@
+{
+  "name": "LinAG Trainer",
+  "short_name": "LinAG",
+  "description": "Wahr/Falsch-Training für Lineare Algebra und Geometrie 1",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1f2a5a",
+  "theme_color": "#1f2a5a",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
