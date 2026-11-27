@@ -24,6 +24,11 @@ function load() {
 const DB = Object.assign({ prog: {}, stand: STAND_DEFAULT, off: [], exams: [] }, load());
 if (secIdx(DB.stand) < 0) DB.stand = STAND_DEFAULT;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} }
+// Neuer Stoffstand per Update → lokalen Stand mitziehen (nur nach vorne)
+if (DB.lastDefault !== STAND_DEFAULT) {
+  if (secIdx(STAND_DEFAULT) > secIdx(DB.stand)) DB.stand = STAND_DEFAULT;
+  DB.lastDefault = STAND_DEFAULT; save();
+}
 
 const unlocked = sec => secIdx(sec) <= secIdx(DB.stand);
 const selected = sec => unlocked(sec) && !DB.off.includes(sec);
