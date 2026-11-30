@@ -1,8 +1,8 @@
 // Abschnitte der Aufgabensammlung (Havlicek), Reihenfolge = Stoffreihenfolge.
 // STAND: bis zu welchem Abschnitt der Stoff schon behandelt wurde (inklusive).
 // Alles danach ist "archiviert" und wird nicht abgefragt.
-window.STAND_DEFAULT = "2.8"; // behandelt bis A 2.8.14 (Stand 27.11.2026)
-window.STAND_HINWEIS = "Übungen bis A 2.8.14";
+window.STAND_DEFAULT = "3.6"; // Kapitel 3 freigeschaltet (Stand 1.12.2026)
+window.STAND_HINWEIS = "Kapitel 1–3";
 
 window.SECTIONS = [
   ["1.1", "Aussagenlogik"],

@@ -82,3 +82,14 @@ sup,sub{font-size:.72em;line-height:0}
 .stbl td{padding:6px 0;border-bottom:1px solid var(--line)}
 .stbl td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:8px}
 .empty{text-align:center;padding:30px 10px}
+/* Tipp */
+.hintbtn{margin-top:12px;border:1px dashed var(--idk);background:transparent;color:var(--idk);border-radius:12px;padding:8px 14px;font-size:15px;font-weight:600;cursor:pointer}
+.hintbox{margin-top:12px;background:var(--idk-soft);border-radius:12px;padding:10px 12px;font-size:15px}
+.hintbox b{display:block;color:var(--idk);margin-bottom:2px}
+/* Multiple Choice */
+.opts{display:grid;gap:8px;margin-top:14px}
+.opt{border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:13px 14px;font-size:16px;text-align:left;cursor:pointer}
+.opt.sel{border-color:var(--brand);background:var(--brand-soft)}
+.opt.right{border-color:var(--ok);background:var(--ok-soft)}
+.opt.wrong{border-color:var(--bad);background:var(--bad-soft)}
+.opt:disabled{cursor:default;color:var(--ink)}

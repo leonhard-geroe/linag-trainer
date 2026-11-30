@@ -4,17 +4,24 @@ const SEC_ORDER = SECTIONS.map(s => s[0]);
 const SEC_TITLE = Object.fromEntries(SECTIONS);
 const secIdx = s => SEC_ORDER.indexOf(s);
 const LETTERS = ["A", "B", "C"];
+const HINTS = window.SEC_HINT || {};
 
-// Aufgaben mit gültigem Abschnitt
+// Aufgaben (Wahr/Falsch mit 3 Teilfragen)
 const TASKS = Q.filter(q => secIdx(q.sec) >= 0);
-// Einzelaussagen
-const STMTS = [];
+// Alle Übungseinheiten: Einzelaussagen (tf) + Multiple Choice (mc)
+const ITEMS = [];
 for (const q of TASKS) {
   q.s.forEach((it, i) => {
     const sec = it[3] && secIdx(it[3]) >= 0 ? it[3] : q.sec;
-    STMTS.push({ id: q.id + "-" + LETTERS[i], task: q, i, text: it[0], ans: it[1], expl: it[2], sec });
+    ITEMS.push({ kind: "tf", id: q.id + "-" + LETTERS[i], task: q, i, text: it[0], ans: it[1], expl: it[2], sec,
+      hint: (q.h && q.h[i]) || HINTS[sec] });
   });
 }
+for (const m of (window.MC || [])) {
+  if (secIdx(m.sec) < 0) continue;
+  ITEMS.push({ kind: "mc", id: m.id, mc: m, sec: m.sec, hint: m.h || HINTS[m.sec] });
+}
+const ITEM_BY_ID = Object.fromEntries(ITEMS.map(x => [x.id, x]));
 
 // ---------- Speicher ----------
 const KEY = "linag.v1";
@@ -32,15 +39,16 @@ if (DB.lastDefault !== STAND_DEFAULT) {
 
 const unlocked = sec => secIdx(sec) <= secIdx(DB.stand);
 const selected = sec => unlocked(sec) && !DB.off.includes(sec);
-const activeStmts = () => STMTS.filter(s => selected(s.sec));
+const activeItems = (kind) => ITEMS.filter(s => selected(s.sec) && (!kind || s.kind === kind));
 const activeTasks = () => TASKS.filter(t => selected(t.sec));
 const P = id => DB.prog[id] || (DB.prog[id] = { box: 0, seen: 0, ok: 0, bad: 0, t: 0 });
 const isMistake = s => { const p = DB.prog[s.id]; return p && p.bad > 0 && p.box < 2; };
 
-function record(s, res) { // res: 1 richtig, 0 falsch, 2 weiß nicht
+// res: 1 richtig, 0 falsch, 2 weiß nicht; hinted: Tipp benutzt
+function record(s, res, hinted) {
   const p = P(s.id);
   p.seen++; p.t = Date.now();
-  if (res === 1) { p.ok++; p.box = Math.min(p.box + 1, 5); }
+  if (res === 1) { p.ok++; if (!hinted) p.box = Math.min(p.box + 1, 5); }
   else { p.bad++; p.box = 0; }
 }
 
@@ -96,33 +104,51 @@ function pick(pool) {
   return cand[cand.length - 1];
 }
 
+// Tipp-Button + Box in eine Karte einbauen
+function addHint(card, s, onUse) {
+  if (!s.hint) return;
+  const b = h(`<button class="hintbtn">💡 Tipp</button>`);
+  b.onclick = () => {
+    b.replaceWith(h(`<div class="hintbox"><b>Tipp</b>${fmt(s.hint)}</div>`));
+    onUse();
+  };
+  card.querySelector(".hintslot").append(b);
+}
+
+function feedback(c, res, hinted, head, body) {
+  const cls = res === 1 ? "ok" : res === 0 ? "bad" : "idk";
+  const note = res === 1 && hinted ? `<div class="small" style="margin-top:6px">Mit Tipp gelöst – zählt als richtig, gilt aber erst ohne Tipp als „sicher“.</div>` : "";
+  c.append(h(`<div class="fb ${cls}"><b>${head}</b>${body}${note}</div>`));
+}
+
 // ---------- Screens ----------
 const SCREENS = {
   home() {
     titleEl.textContent = "LinAG Trainer";
-    const act = activeStmts();
-    const allUnl = STMTS.filter(s => unlocked(s.sec));
-    const arch = STMTS.length - allUnl.length;
+    const act = activeItems();
+    const allUnl = ITEMS.filter(s => unlocked(s.sec));
+    const arch = ITEMS.length - allUnl.length;
     const sure = act.filter(s => (DB.prog[s.id]?.box || 0) >= 2).length;
     const mist = act.filter(isMistake).length;
     const nTasks = activeTasks().length;
+    const nMc = activeItems("mc").length;
     const pct = act.length ? Math.round(100 * sure / act.length) : 0;
     view.append(h(`<div class="card">
-      <div class="row"><div class="grow">
-        <div class="small muted">Stoff bis Abschnitt ${esc(DB.stand)} · ${esc(SEC_TITLE[DB.stand])}</div>
-        <div class="stat-big">${pct}%</div>
-        <div class="small muted">${sure} von ${act.length} aktiven Aussagen sicher (2× in Folge richtig)</div>
-      </div></div>
+      <div class="small muted">Stoff bis Abschnitt ${esc(DB.stand)} · ${esc(SEC_TITLE[DB.stand])}</div>
+      <div class="stat-big">${pct}%</div>
+      <div class="small muted">${sure} von ${act.length} aktiven Fragen sicher (2× in Folge ohne Tipp richtig)</div>
       <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
-      <div class="small muted" style="margin-top:8px">${arch} Aussagen archiviert (Stoff noch nicht behandelt)</div>
+      <div class="small muted" style="margin-top:8px">${arch} Fragen archiviert (Stoff noch nicht behandelt)</div>
     </div>`));
     const m = h(`<div class="menu"></div>`);
     const add = (label, sub, fn, primary, dis) => {
       const b = h(`<button class="btn ${primary ? "primary" : ""}">${label}<span class="sub">${sub}</span></button>`);
       b.disabled = !!dis; b.onclick = fn; m.append(b);
     };
-    add("Schnelltraining", "Einzelne Aussagen · wahr oder falsch?", () => go("train", "all"), true, !act.length);
-    add(`Fehler wiederholen (${mist})`, "Falsch oder mit „weiß nicht“ beantwortete Aussagen", () => go("train", "mist"), false, !mist);
+    add("Schnelltraining", "Wahr/Falsch und Multiple Choice gemischt", () => go("train", "all"), true, !act.length);
+    add("Nur Wahr/Falsch", "Einzelne Aussagen wie in der Prüfung", () => go("train", "tf"), false, !activeItems("tf").length);
+    add(`Multiple Choice (${nMc})`, "Eine oder mehrere richtige Antworten", () => go("train", "mc"), false, !nMc);
+    add(`Fehler wiederholen (${mist})`, "Falsch oder mit „weiß nicht“ beantwortete Fragen", () => go("train", "mist"), false, !mist);
     add("Prüfungssimulation", `Bis zu 15 Aufgaben à 3 Teilfragen · Punkte 4/1/0 · ${nTasks} Aufgaben verfügbar`, () => go("exam"), false, !nTasks);
     add("Themen wählen", `${SEC_ORDER.filter(selected).length} Abschnitte aktiv`, () => go("topics"));
     add("Statistik", "Trefferquote pro Abschnitt", () => go("stats"));
@@ -131,43 +157,25 @@ const SCREENS = {
   },
 
   train(mode) {
-    titleEl.textContent = mode === "mist" ? "Fehler wiederholen" : "Schnelltraining";
+    titleEl.textContent = { mist: "Fehler wiederholen", mc: "Multiple Choice", tf: "Wahr/Falsch" }[mode] || "Schnelltraining";
     let n = 0, right = 0;
+    const pool = () => mode === "mist" ? activeItems().filter(isMistake)
+      : mode === "mc" ? activeItems("mc") : mode === "tf" ? activeItems("tf") : mixed();
+    // gemischt: ca. jede 4. Frage Multiple Choice
+    const mixed = () => { const mc = activeItems("mc"), tf = activeItems("tf");
+      return mc.length && (Math.random() < 0.25 || !tf.length) ? mc : tf; };
     const next = () => {
-      const pool = mode === "mist" ? activeStmts().filter(isMistake) : activeStmts();
-      const s = pick(pool);
+      const s = pick(pool());
       view.innerHTML = "";
       topinfo.textContent = n ? `${right}/${n}` : "";
       if (!s) {
-        view.append(h(`<div class="card empty"><div class="stat-big">🎉</div><p>${mode === "mist" ? "Keine offenen Fehler mehr!" : "Keine Aussagen in den gewählten Themen."}</p></div>`));
+        view.append(h(`<div class="card empty"><div class="stat-big">🎉</div><p>${mode === "mist" ? "Keine offenen Fehler mehr!" : "Keine Fragen in den gewählten Themen."}</p></div>`));
         const b = h(`<button class="btn primary">Zur Übersicht</button>`); b.onclick = () => history.back(); view.append(b);
         return;
       }
       recent = [s.id, ...recent].slice(0, 6);
-      const t = s.task;
-      const c = h(`<div class="card">
-        <div>${secChip(s.sec)}${srcChip(t)}</div>
-        <div class="stem">${fmt(t.stem)}</div>
-        <div class="stmt">(${LETTERS[s.i]}) ${fmt(s.text)}</div>
-        <div class="answers">
-          <button class="ans t" data-a="1">Wahr</button>
-          <button class="ans f" data-a="0">Falsch</button>
-          <button class="ans idk" data-a="2">Weiß nicht</button>
-        </div></div>`);
-      view.append(c);
-      c.querySelectorAll(".ans").forEach(b => b.onclick = () => {
-        const a = +b.dataset.a;
-        const res = a === 2 ? 2 : (a === s.ans ? 1 : 0);
-        record(s, res); save();
-        n++; if (res === 1) right++;
-        topinfo.textContent = `${right}/${n}`;
-        c.querySelector(".answers").remove();
-        const cls = res === 1 ? "ok" : res === 0 ? "bad" : "idk";
-        const head = res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht";
-        c.append(h(`<div class="fb ${cls}"><b>${head} Die Aussage ist ${ansWord(s.ans).toLowerCase()}.</b>${fmt(s.expl)}</div>`));
-        const nb = h(`<button class="btn primary next">Weiter</button>`); nb.onclick = next; c.append(nb);
-        nb.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      });
+      const done = (res) => { n++; if (res === 1) right++; topinfo.textContent = `${right}/${n}`; save(); };
+      (s.kind === "mc" ? renderMC : renderTF)(s, done, next);
     };
     next();
   },
@@ -208,7 +216,7 @@ const SCREENS = {
       const res = t.s.map((it, i) => answers[k][i] === 2 ? 2 : (answers[k][i] === it[1] ? 1 : 0));
       const pts = res.includes(0) ? 0 : res.every(r => r === 1) ? 4 : 1;
       total += pts;
-      t.s.forEach((it, i) => record(STMTS.find(s => s.id === t.id + "-" + LETTERS[i]), res[i]));
+      t.s.forEach((it, i) => record(ITEM_BY_ID[t.id + "-" + LETTERS[i]], res[i], false));
       const c = h(`<div class="card"><div><span class="pts">${pts} P.</span><b>Aufgabe ${k + 1}</b></div>
         <div>${srcChip(t)}</div><div class="stem">${fmt(t.stem)}</div></div>`);
       t.s.forEach((it, i) => {
@@ -244,9 +252,9 @@ const SCREENS = {
         const c = h(`<div class="card chap"><h3>Kapitel ${ch} · ${esc(CHAPTERS[ch])}</h3><div class="secs"></div></div>`);
         const wrap = c.querySelector(".secs");
         for (const s of secs) {
-          const cnt = STMTS.filter(x => x.sec === s).length;
+          const cnt = ITEMS.filter(x => x.sec === s).length;
           const lock = !unlocked(s);
-          const b = h(`<button class="sec ${lock ? "locked" : selected(s) ? "on" : ""}">${lock ? "🔒 " : ""}${s} ${esc(SEC_TITLE[s])}<small>${cnt} Aussagen${lock ? " · archiviert" : ""}</small></button>`);
+          const b = h(`<button class="sec ${lock ? "locked" : selected(s) ? "on" : ""}">${lock ? "🔒 " : ""}${s} ${esc(SEC_TITLE[s])}<small>${cnt} Fragen${lock ? " · archiviert" : ""}</small></button>`);
           if (!lock) b.onclick = () => {
             DB.off = DB.off.includes(s) ? DB.off.filter(x => x !== s) : [...DB.off, s];
             save(); draw();
@@ -255,7 +263,7 @@ const SCREENS = {
         }
         box.append(c);
       }
-      topinfo.textContent = `${activeStmts().length} aktiv`;
+      topinfo.textContent = `${activeItems().length} aktiv`;
     };
     draw();
     view.append(box);
@@ -264,7 +272,8 @@ const SCREENS = {
   stats() {
     titleEl.textContent = "Statistik";
     const rows = SEC_ORDER.filter(unlocked).map(sec => {
-      const ss = STMTS.filter(s => s.sec === sec);
+      const ss = ITEMS.filter(s => s.sec === sec);
+      if (!ss.length) return "";
       let ok = 0, bad = 0, sure = 0;
       ss.forEach(s => { const p = DB.prog[s.id]; if (p) { ok += p.ok; bad += p.bad; if (p.box >= 2) sure++; } });
       const q = ok + bad ? Math.round(100 * ok / (ok + bad)) : null;
@@ -288,15 +297,100 @@ const SCREENS = {
       <select>${opts}</select></div>`);
     c.querySelector("select").onchange = e => { DB.stand = e.target.value; save(); };
     view.append(c);
+    const nMc = ITEMS.filter(x => x.kind === "mc").length;
     const info = h(`<div class="card small"><b>Über die Fragen</b>
-      <p class="muted">${TASKS.length} Aufgaben · ${STMTS.length} Aussagen. Altprüfungen mit offiziellem Schlüssel: 17.1., 31.1., 7.3.2025; 13.1., 31.1., 17.3.2023; 9.2.2021. Bei 25.2.2021 und den Terminen 2019 sind die Lösungen selbst ermittelt (markiert mit „Lösung inoffiziell“). Neue Fragen sind mit „Neu“ gekennzeichnet.</p>
-      <p class="muted">Wie in der Prüfung: <b>Wahr</b> heißt, die Aussage folgt für <b>alle</b> Objekte aus der Annahme.</p></div>`);
+      <p class="muted">${TASKS.length} Wahr/Falsch-Aufgaben (${TASKS.length * 3} Aussagen) und ${nMc} Multiple-Choice-Fragen. Altprüfungen mit offiziellem Schlüssel: 17.1., 31.1., 7.3.2025; 13.1., 31.1., 17.3.2023; 9.2.2021. Bei 25.2.2021 und den Terminen 2019 sind die Lösungen selbst ermittelt (markiert mit „Lösung inoffiziell“). Neue Fragen sind mit „Neu“ gekennzeichnet.</p>
+      <p class="muted">Wie in der Prüfung: <b>Wahr</b> heißt, die Aussage folgt für <b>alle</b> Objekte aus der Annahme.</p>
+      <p class="muted">💡 Tipps: In der Prüfungssimulation gibt es keine Tipps. Mit Tipp gelöste Fragen zählen als richtig, werden aber erst ohne Tipp „sicher“.</p></div>`);
     view.append(info);
     const r = h(`<button class="btn">Fortschritt zurücksetzen</button>`);
     r.onclick = () => { if (confirm("Gesamten Lernfortschritt und Statistik löschen?")) { DB.prog = {}; DB.exams = []; save(); go("home"); } };
     view.append(r);
   },
 };
+
+// ---------- Einzelfrage: Wahr/Falsch ----------
+function renderTF(s, done, next) {
+  const t = s.task;
+  let hinted = false;
+  const c = h(`<div class="card">
+    <div>${secChip(s.sec)}${srcChip(t)}</div>
+    <div class="stem">${fmt(t.stem)}</div>
+    <div class="stmt">(${LETTERS[s.i]}) ${fmt(s.text)}</div>
+    <div class="hintslot"></div>
+    <div class="answers">
+      <button class="ans t" data-a="1">Wahr</button>
+      <button class="ans f" data-a="0">Falsch</button>
+      <button class="ans idk" data-a="2">Weiß nicht</button>
+    </div></div>`);
+  view.append(c);
+  addHint(c, s, () => { hinted = true; });
+  c.querySelectorAll(".ans").forEach(b => b.onclick = () => {
+    const a = +b.dataset.a;
+    const res = a === 2 ? 2 : (a === s.ans ? 1 : 0);
+    record(s, res, hinted); done(res);
+    c.querySelector(".answers").remove();
+    c.querySelector(".hintbtn")?.remove();
+    const head = (res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.") + ` Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`;
+    feedback(c, res, hinted, head, fmt(s.expl));
+    nextBtn(c, next);
+  });
+}
+
+// ---------- Einzelfrage: Multiple Choice ----------
+function renderMC(s, done, next) {
+  const m = s.mc;
+  const multi = m.c.length > 1;
+  let hinted = false;
+  const order = shuffle(m.o.map((_, i) => i));
+  const chosen = new Set();
+  const c = h(`<div class="card">
+    <div>${secChip(s.sec)}<span class="chip">Neu · Multiple Choice</span></div>
+    <div class="stmt" style="margin-top:6px">${fmt(m.q)}</div>
+    <div class="small muted">${multi ? "Mehrere Antworten richtig – alle richtigen wählen, dann prüfen." : "Genau eine Antwort ist richtig."}</div>
+    <div class="hintslot"></div>
+    <div class="opts"></div></div>`);
+  const optsEl = c.querySelector(".opts");
+  const btns = order.map(i => {
+    const b = h(`<button class="opt">${fmt(m.o[i])}</button>`);
+    b.dataset.i = i; optsEl.append(b); return b;
+  });
+  view.append(c);
+  addHint(c, s, () => { hinted = true; });
+  const finish = (idk) => {
+    const correct = new Set(m.c);
+    const ok = !idk && chosen.size === correct.size && [...chosen].every(i => correct.has(i));
+    const res = idk ? 2 : ok ? 1 : 0;
+    record(s, res, hinted); done(res);
+    btns.forEach(b => {
+      const i = +b.dataset.i; b.disabled = true;
+      if (correct.has(i)) b.classList.add("right");
+      else if (chosen.has(i)) b.classList.add("wrong");
+    });
+    c.querySelector(".mcctl")?.remove();
+    c.querySelector(".hintbtn")?.remove();
+    const sol = m.c.map(i => fmt(m.o[i])).join(" · ");
+    const head = res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.";
+    feedback(c, res, hinted, head, `<div>Lösung: ${sol}</div><div style="margin-top:4px">${fmt(m.e)}</div>`);
+    nextBtn(c, next);
+  };
+  btns.forEach(b => b.onclick = () => {
+    const i = +b.dataset.i;
+    if (!multi) { chosen.add(i); finish(false); return; }
+    chosen.has(i) ? chosen.delete(i) : chosen.add(i);
+    b.classList.toggle("sel", chosen.has(i));
+  });
+  const ctl = h(`<div class="mcctl answers">${multi ? `<button class="ans t chk">Prüfen</button>` : ""}<button class="ans idk">Weiß nicht</button></div>`);
+  ctl.querySelectorAll(".ans").forEach(x => x.style.gridColumn = "1 / -1");
+  ctl.querySelector(".idk").onclick = () => finish(true);
+  if (multi) ctl.querySelector(".chk").onclick = () => { if (chosen.size) finish(false); };
+  c.append(ctl);
+}
+
+function nextBtn(c, next) {
+  const nb = h(`<button class="btn primary next">Weiter</button>`); nb.onclick = next; c.append(nb);
+  nb.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
 
 history.replaceState({ s: "home" }, "");
 go("home");
