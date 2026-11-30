@@ -395,6 +395,12 @@ function nextBtn(c, next) {
 history.replaceState({ s: "home" }, "");
 go("home");
 
+const hadController = !!navigator.serviceWorker?.controller;
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
+  // Neue Version aktiv → einmal neu laden, damit neue Fragen sofort da sind
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (reloaded || !hadController) return; reloaded = true; location.reload();
+  });
 }

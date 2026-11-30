@@ -1,10 +1,10 @@
 // Netzwerk zuerst (damit neue Fragen sofort ankommen), offline aus dem Cache.
-const CACHE = "linag-v2";
+const CACHE = "linag-v3";
 const FILES = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest",
   "data/sections.js", "data/q_exam1.js", "data/q_exam2.js", "data/q_exam3.js", "data/q_new.js", "data/q_new2.js", "data/mc.js", "data/hints.js",
   "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -13,7 +13,7 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, { cache: "no-cache" }).then(r => {
       const copy = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return r;
