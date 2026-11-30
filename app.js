@@ -161,9 +161,9 @@ const SCREENS = {
     let n = 0, right = 0;
     const pool = () => mode === "mist" ? activeItems().filter(isMistake)
       : mode === "mc" ? activeItems("mc") : mode === "tf" ? activeItems("tf") : mixed();
-    // gemischt: ca. jede 4. Frage Multiple Choice
+    // gemischt: ca. jede 3. Frage Multiple Choice
     const mixed = () => { const mc = activeItems("mc"), tf = activeItems("tf");
-      return mc.length && (Math.random() < 0.25 || !tf.length) ? mc : tf; };
+      return mc.length && (Math.random() < 0.35 || !tf.length) ? mc : tf; };
     const next = () => {
       const s = pick(pool());
       view.innerHTML = "";
