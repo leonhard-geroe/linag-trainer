@@ -23,12 +23,36 @@ for (const m of (window.MC || [])) {
 }
 const ITEM_BY_ID = Object.fromEntries(ITEMS.map(x => [x.id, x]));
 
+// Theorie & Lernkarten (Definitionen, Sätze, Gegenbeispiele)
+const TH = window.THEORY || {};
+const TH_KIND = { d: "Definition", s: "Satz", g: "Gegenbeispiel" };
+const CARDS = [];
+for (const sec of SEC_ORDER) {
+  const t = TH[sec]; if (!t) continue;
+  for (const k of ["d", "s", "g"]) (t[k] || []).forEach((x, i) =>
+    CARDS.push({ kind: "card", id: `th-${sec}-${k}${i}`, sec, type: k, front: x[0], back: x[1] }));
+}
+
+// Begründungs-Modus: 2 falsche Begründungen aus demselben Abschnitt (notfalls Kapitel)
+function reasonsFor(s) {
+  const other = x => x.kind === "tf" && x.task !== s.task && x.expl && x.expl.length >= 25 && x.expl !== s.expl;
+  let c = ITEMS.filter(x => other(x) && x.sec === s.sec);
+  if (c.length < 4) c = c.concat(ITEMS.filter(x => other(x) && x.sec !== s.sec && x.sec.split(".")[0] === s.sec.split(".")[0]));
+  const seen = new Set([s.expl]); const uniq = [];
+  for (const x of shuffle(c.slice())) if (!seen.has(x.expl)) { seen.add(x.expl); uniq.push(x); }
+  // möglichst je eine Begründung für „wahr“ und für „falsch“
+  const a = uniq.find(x => x.ans === s.ans), b = uniq.find(x => x.ans !== s.ans);
+  const pickd = [a, b].filter(Boolean);
+  for (const x of uniq) { if (pickd.length >= 2) break; if (!pickd.includes(x)) pickd.push(x); }
+  return pickd.length < 2 ? null : pickd.map(x => x.expl);
+}
+
 // ---------- Speicher ----------
 const KEY = "linag.v1";
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
 }
-const DB = Object.assign({ prog: {}, stand: STAND_DEFAULT, off: [], exams: [] }, load());
+const DB = Object.assign({ prog: {}, stand: STAND_DEFAULT, off: [], exams: [], flag: {} }, load());
 if (secIdx(DB.stand) < 0) DB.stand = STAND_DEFAULT;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} }
 // Neuer Stoffstand per Update → lokalen Stand mitziehen (nur nach vorne)
@@ -53,16 +77,29 @@ function record(s, res, hinted) {
 }
 
 // ---------- Formatierung ----------
+// Abkürzungen wie „z. B.“ dürfen nicht kursiv werden
+const ABBR = /\b(z|Z|d|D|i|I|u|U|o|O|s|S|v|V)\. ?([a-zA-Z])\./g;
+function mathText(t) {
+  const keep = [];
+  t = t.replace(ABBR, m => { keep.push(m); return "\u0001" + (keep.length - 1) + "\u0002"; });
+  // Bindestrich als Rechenzeichen → echtes Minus
+  t = t.replace(/(^|[\s(\[{=,;:/|])-(?=[\s\p{N}\p{L}(∞])/gu, "$1−");
+  // einzelne lateinische Buchstaben = Variablen → kursiv
+  t = t.replace(/(^|[^\p{L}\p{N}\u0001'’])([A-Za-z])(?![\p{L}\p{N}])/gu, "$1<i>$2</i>");
+  return t.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i]);
+}
 function fmt(str) {
-  let s = String(str);
+  // HTML-Sonderzeichen escapen (nur <span class=ov> aus den Daten bleibt erlaubt)
+  let s = String(str).replace(/&/g, "&amp;").replace(/<(?!\/?span\b)/g, "&lt;");
   s = s.replace(/\[\[([^\]]+)\]\]/g, (_, m) =>
-    '<table class="mx">' + m.split(";").map(r =>
-      "<tr>" + r.split(",").map(c => "<td>" + c.trim().replace(/^-/, "−") + "</td>").join("") + "</tr>").join("") + "</table>");
+    '<span class="mx"><table>' + m.split(";").map(r =>
+      "<tr>" + r.split(",").map(c => "<td>" + c.trim() + "</td>").join("") + "</tr>").join("") + "</table></span>");
   s = s.replace(/_\{([^}]*)\}/g, "<sub>$1</sub>");
   s = s.replace(/\^\{([^}]*)\}/g, "<sup>$1</sup>");
   s = s.replace(/\^([\p{L}\p{N}*])/gu, "<sup>$1</sup>");
   s = s.replace(/_([\p{L}\p{N}])/gu, "<sub>$1</sub>");
-  return s;
+  s = s.split(/(<[^>]*>)/).map(p => p.startsWith("<") ? p : mathText(p)).join("");
+  return `<span class="m">${s}</span>`;
 }
 const h = (html) => { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -77,16 +114,23 @@ const titleEl = document.getElementById("title");
 const backBtn = document.getElementById("back");
 const topinfo = document.getElementById("topinfo");
 let current = "home";
-function go(name, ...args) {
+function show(name, args) {
   current = name;
   view.innerHTML = ""; topinfo.textContent = "";
   backBtn.hidden = name === "home";
   window.scrollTo(0, 0);
   SCREENS[name](...args);
-  if (name !== "home" && history.state?.s !== name) history.pushState({ s: name }, "");
+}
+function go(name, ...args) {
+  show(name, args);
+  if (name !== "home") history.pushState({ s: name, a: args }, "");
 }
 backBtn.onclick = () => history.back();
-window.addEventListener("popstate", () => { if (current !== "home") { current = "home"; go("home"); } });
+window.addEventListener("popstate", e => {
+  const st = e.state && SCREENS[e.state.s] ? e.state : { s: "home", a: [] };
+  // Prüfung nicht durch Vor/Zurück neu würfeln
+  show(st.s === "exam" ? "home" : st.s, st.a || []);
+});
 
 // ---------- Auswahl (gewichtete Wiederholung) ----------
 let recent = [];
@@ -121,6 +165,25 @@ function feedback(c, res, hinted, head, body) {
   c.append(h(`<div class="fb ${cls}"><b>${head}</b>${body}${note}</div>`));
 }
 
+// Theorie-Box zum Abschnitt (aufklappbar)
+function theoryHTML(sec) {
+  const t = TH[sec]; if (!t) return "";
+  const block = (k, title) => (t[k] && t[k].length) ? `<h4>${title}</h4>` + t[k].map(x =>
+    `<div class="th ${k}"><b>${fmt(x[0])}</b>${fmt(x[1])}</div>`).join("") : "";
+  return `<div class="thsec">${block("d", "Definitionen")}${block("s", "Sätze")}${block("g", "Gegenbeispiele")}` +
+    ((t.f && t.f.length) ? `<h4>Typische Fallen</h4>` + t.f.map(x => `<div class="th f">⚠ ${fmt(x)}</div>`).join("") : "") + `</div>`;
+}
+// Unter dem Feedback: Theorie aufklappen + „Erklärung zu knapp“ markieren
+function extras(c, s) {
+  const e = h(`<div class="extras"></div>`);
+  if (TH[s.sec]) e.append(h(`<details class="thbox"><summary>📖 Theorie zu ${s.sec} ${esc(SEC_TITLE[s.sec])}</summary>${theoryHTML(s.sec)}</details>`));
+  const f = h(`<button class="linkbtn">⚑ Erklärung zu knapp</button>`);
+  const upd = () => { f.classList.toggle("on", !!DB.flag[s.id]); f.textContent = DB.flag[s.id] ? "⚑ markiert – wird ausführlicher erklärt" : "⚑ Erklärung zu knapp"; };
+  f.onclick = () => { if (DB.flag[s.id]) delete DB.flag[s.id]; else DB.flag[s.id] = Date.now(); save(); upd(); };
+  upd(); e.append(f);
+  c.append(e);
+}
+
 // ---------- Screens ----------
 const SCREENS = {
   home() {
@@ -146,10 +209,12 @@ const SCREENS = {
       b.disabled = !!dis; b.onclick = fn; m.append(b);
     };
     add("Schnelltraining", "Wahr/Falsch und Multiple Choice gemischt", () => go("train", "all"), true, !act.length);
+    add("Begründung wählen", "Wahr/Falsch + die richtige Begründung – entlarvt Raten", () => go("train", "why"), false, !activeItems("tf").length);
     add("Nur Wahr/Falsch", "Einzelne Aussagen wie in der Prüfung", () => go("train", "tf"), false, !activeItems("tf").length);
     add(`Multiple Choice (${nMc})`, "Eine oder mehrere richtige Antworten", () => go("train", "mc"), false, !nMc);
     add(`Fehler wiederholen (${mist})`, "Falsch oder mit „weiß nicht“ beantwortete Fragen", () => go("train", "mist"), false, !mist);
     add("Prüfungssimulation", `Bis zu 15 Aufgaben à 3 Teilfragen · Punkte 4/1/0 · ${nTasks} Aufgaben verfügbar`, () => go("exam"), false, !nTasks);
+    add("Theorie & Lernkarten", `Definitionen, Sätze, Gegenbeispiele · ${CARDS.length} Karten`, () => go("theory"));
     add("Themen wählen", `${SEC_ORDER.filter(selected).length} Abschnitte aktiv`, () => go("topics"));
     add("Statistik", "Trefferquote pro Abschnitt", () => go("stats"));
     add("Einstellungen", "Stoffstand, Fortschritt zurücksetzen", () => go("settings"));
@@ -157,10 +222,13 @@ const SCREENS = {
   },
 
   train(mode) {
-    titleEl.textContent = { mist: "Fehler wiederholen", mc: "Multiple Choice", tf: "Wahr/Falsch" }[mode] || "Schnelltraining";
+    const secMode = mode.startsWith("sec:") ? mode.slice(4) : null;
+    titleEl.textContent = secMode ? `Üben: ${secMode} ${SEC_TITLE[secMode]}`
+      : { mist: "Fehler wiederholen", mc: "Multiple Choice", tf: "Wahr/Falsch", why: "Begründung wählen" }[mode] || "Schnelltraining";
     let n = 0, right = 0;
-    const pool = () => mode === "mist" ? activeItems().filter(isMistake)
-      : mode === "mc" ? activeItems("mc") : mode === "tf" ? activeItems("tf") : mixed();
+    const pool = () => secMode ? ITEMS.filter(x => x.sec === secMode)
+      : mode === "mist" ? activeItems().filter(isMistake)
+      : mode === "mc" ? activeItems("mc") : (mode === "tf" || mode === "why") ? activeItems("tf") : mixed();
     // gemischt: ca. jede 3. Frage Multiple Choice
     const mixed = () => { const mc = activeItems("mc"), tf = activeItems("tf");
       return mc.length && (Math.random() < 0.35 || !tf.length) ? mc : tf; };
@@ -175,7 +243,7 @@ const SCREENS = {
       }
       recent = [s.id, ...recent].slice(0, 6);
       const done = (res) => { n++; if (res === 1) right++; topinfo.textContent = `${right}/${n}`; save(); };
-      (s.kind === "mc" ? renderMC : renderTF)(s, done, next);
+      (s.kind === "mc" ? renderMC : mode === "why" ? renderWhy : renderTF)(s, done, next);
     };
     next();
   },
@@ -289,6 +357,76 @@ const SCREENS = {
     view.append(h(`<div class="card"><b>Freigeschaltete Abschnitte</b><table class="stbl">${rows}</table></div>`));
   },
 
+  theory() {
+    titleEl.textContent = "Theorie & Lernkarten";
+    const act = CARDS.filter(x => selected(x.sec));
+    const sure = act.filter(x => (DB.prog[x.id]?.box || 0) >= 2).length;
+    const top = h(`<div class="menu" style="margin-bottom:14px"></div>`);
+    const b1 = h(`<button class="btn primary">Lernkarten üben<span class="sub">${sure} von ${act.length} Karten sicher · aus den aktiven Themen</span></button>`);
+    b1.disabled = !act.length; b1.onclick = () => go("cards", "active");
+    const b2 = h(`<button class="btn">Nur Gegenbeispiele<span class="sub">Standard-Gegenbeispiele für Falsch-Aussagen</span></button>`);
+    b2.onclick = () => go("cards", "g");
+    top.append(b1, b2); view.append(top);
+    view.append(h(`<p class="small muted">Abschnitt antippen für die Zusammenfassung. 🔒 = noch nicht in der Vorlesung, aber schon lesbar.</p>`));
+    for (const ch of Object.keys(CHAPTERS)) {
+      const secs = SEC_ORDER.filter(x => x.split(".")[0] === ch && TH[x]);
+      if (!secs.length) continue;
+      const c = h(`<div class="card chap"><h3>Kapitel ${ch} · ${esc(CHAPTERS[ch])}</h3><div class="secs"></div></div>`);
+      for (const x of secs) {
+        const n = CARDS.filter(k => k.sec === x).length;
+        const b = h(`<button class="sec">${unlocked(x) ? "" : "🔒 "}${x} ${esc(SEC_TITLE[x])}<small>${n} Karten</small></button>`);
+        b.onclick = () => go("theorySec", x);
+        c.querySelector(".secs").append(b);
+      }
+      view.append(c);
+    }
+  },
+
+  theorySec(sec) {
+    titleEl.textContent = `${sec} ${SEC_TITLE[sec]}`;
+    view.append(h(`<div class="card">${theoryHTML(sec)}</div>`));
+    const m = h(`<div class="menu"></div>`);
+    const nq = ITEMS.filter(x => x.sec === sec).length;
+    const b1 = h(`<button class="btn primary">Fragen zu ${sec} üben<span class="sub">${nq} Fragen (Wahr/Falsch + Multiple Choice)</span></button>`);
+    b1.disabled = !nq; b1.onclick = () => go("train", "sec:" + sec);
+    const b2 = h(`<button class="btn">Lernkarten zu ${sec}</button>`);
+    b2.onclick = () => go("cards", "sec:" + sec);
+    m.append(b1, b2); view.append(m);
+  },
+
+  cards(mode) {
+    const secMode = mode.startsWith("sec:") ? mode.slice(4) : null;
+    titleEl.textContent = secMode ? `Lernkarten ${secMode}` : mode === "g" ? "Gegenbeispiele" : "Lernkarten";
+    const pool = () => secMode ? CARDS.filter(x => x.sec === secMode)
+      : CARDS.filter(x => selected(x.sec) && (mode !== "g" || x.type === "g"));
+    let n = 0, right = 0;
+    const next = () => {
+      const k = pick(pool());
+      view.innerHTML = "";
+      if (!k) { view.append(h(`<div class="card empty"><p>Keine Karten in den gewählten Themen.</p></div>`)); return; }
+      recent = [k.id, ...recent].slice(0, 6);
+      const ask = k.type === "d" ? "Wie ist das definiert?" : k.type === "s" ? "Was besagt der Satz?" : "Stimmt das? Finde ein Gegenbeispiel.";
+      const c = h(`<div class="card flash">
+        <div>${secChip(k.sec)}</div>
+        <div class="kind" style="margin-top:6px">${TH_KIND[k.type]}</div>
+        <div class="front">${fmt(k.front)}</div>
+        <div class="small muted">${ask} Erst selbst überlegen, dann aufdecken.</div>
+        <div class="answers"><button class="ans idk reveal">Aufdecken</button></div></div>`);
+      view.append(c);
+      c.querySelector(".reveal").onclick = () => {
+        c.querySelector(".answers").remove();
+        c.append(h(`<div class="back">${fmt(k.back)}</div>`));
+        const a = h(`<div class="answers"><button class="ans t">Gewusst ✓</button><button class="ans f">Nicht gewusst ✗</button></div>`);
+        const rate = res => { record(k, res, false); n++; if (res === 1) right++; topinfo.textContent = `${right}/${n}`; save(); next(); };
+        a.querySelector(".t").onclick = () => rate(1);
+        a.querySelector(".f").onclick = () => rate(0);
+        c.append(a);
+        a.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+    };
+    next();
+  },
+
   settings() {
     titleEl.textContent = "Einstellungen";
     const opts = SEC_ORDER.map(s => `<option value="${s}" ${s === DB.stand ? "selected" : ""}>bis ${s} ${esc(SEC_TITLE[s])}</option>`).join("");
@@ -303,6 +441,20 @@ const SCREENS = {
       <p class="muted">Wie in der Prüfung: <b>Wahr</b> heißt, die Aussage folgt für <b>alle</b> Objekte aus der Annahme.</p>
       <p class="muted">💡 Tipps: In der Prüfungssimulation gibt es keine Tipps. Mit Tipp gelöste Fragen zählen als richtig, werden aber erst ohne Tipp „sicher“.</p></div>`);
     view.append(info);
+    const fl = Object.keys(DB.flag || {}).filter(id => ITEM_BY_ID[id]);
+    const fc = h(`<div class="card small"><b>Markierte Erklärungen (${fl.length})</b>
+      <p class="muted">Fragen, bei denen du „⚑ Erklärung zu knapp“ gedrückt hast. Liste kopieren und an Claude schicken – dann kommen ausführliche Erklärungen ins nächste Update.</p></div>`);
+    if (fl.length) {
+      const cp = h(`<button class="btn">Liste kopieren</button>`);
+      cp.onclick = async () => {
+        const txt = fl.map(id => { const x = ITEM_BY_ID[id]; return `${id}: ${x.kind === "mc" ? x.mc.q : x.text}`; }).join("\n");
+        try { await navigator.clipboard.writeText(txt); cp.textContent = "Kopiert ✓"; } catch (e) { prompt("Kopieren:", txt); }
+      };
+      const cl = h(`<button class="btn" style="margin-top:8px">Markierungen löschen</button>`);
+      cl.onclick = () => { if (confirm("Alle Markierungen löschen?")) { DB.flag = {}; save(); go("settings"); } };
+      fc.append(cp, cl);
+    }
+    view.append(fc);
     const r = h(`<button class="btn">Fortschritt zurücksetzen</button>`);
     r.onclick = () => { if (confirm("Gesamten Lernfortschritt und Statistik löschen?")) { DB.prog = {}; DB.exams = []; save(); go("home"); } };
     view.append(r);
@@ -333,6 +485,7 @@ function renderTF(s, done, next) {
     c.querySelector(".hintbtn")?.remove();
     const head = (res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.") + ` Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`;
     feedback(c, res, hinted, head, fmt(s.expl));
+    extras(c, s);
     nextBtn(c, next);
   });
 }
@@ -372,6 +525,7 @@ function renderMC(s, done, next) {
     const sol = m.c.map(i => fmt(m.o[i])).join(" · ");
     const head = res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.";
     feedback(c, res, hinted, head, `<div>Lösung: ${sol}</div><div style="margin-top:4px">${fmt(m.e)}</div>`);
+    extras(c, s);
     nextBtn(c, next);
   };
   btns.forEach(b => b.onclick = () => {
@@ -385,6 +539,52 @@ function renderMC(s, done, next) {
   ctl.querySelector(".idk").onclick = () => finish(true);
   if (multi) ctl.querySelector(".chk").onclick = () => { if (chosen.size) finish(false); };
   c.append(ctl);
+}
+
+// ---------- Begründung wählen: erst Wahr/Falsch, dann die passende Begründung ----------
+function renderWhy(s, done, next) {
+  const reasons = reasonsFor(s);
+  if (!reasons) return renderTF(s, done, next);
+  const t = s.task;
+  let hinted = false;
+  const c = h(`<div class="card">
+    <div>${secChip(s.sec)}${srcChip(t)}</div>
+    <div class="stem">${fmt(t.stem)}</div>
+    <div class="stmt">(${LETTERS[s.i]}) ${fmt(s.text)}</div>
+    <div class="hintslot"></div>
+    <div class="answers">
+      <button class="ans t" data-a="1">Wahr</button>
+      <button class="ans f" data-a="0">Falsch</button>
+      <button class="ans idk" data-a="2">Weiß nicht</button>
+    </div></div>`);
+  view.append(c);
+  addHint(c, s, () => { hinted = true; });
+  const finish = (a, why) => {
+    const ansOk = a === s.ans, whyOk = why === s.expl;
+    const res = a === 2 ? 2 : (ansOk && whyOk ? 1 : 0);
+    record(s, res, hinted); done(res);
+    c.querySelector(".hintbtn")?.remove();
+    const head = a === 2 ? "Weiß nicht." : ansOk && whyOk ? "Richtig – mit Begründung!"
+      : ansOk ? "Antwort stimmt, Begründung nicht – das war wohl geraten." : "Leider falsch.";
+    feedback(c, res, hinted, `${head} Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`, `<div>Begründung: ${fmt(s.expl)}</div>`);
+    extras(c, s);
+    nextBtn(c, next);
+  };
+  c.querySelectorAll(".ans").forEach(b => b.onclick = () => {
+    const a = +b.dataset.a;
+    c.querySelector(".answers").remove();
+    if (a === 2) return finish(2, null);
+    c.append(h(`<div class="small muted" style="margin-top:12px">Deine Antwort: <b>${ansWord(a)}</b></div>`));
+    const opts = shuffle([s.expl, ...reasons]);
+    const w = h(`<div class="why"><div class="lbl2">Warum? Welche Begründung passt zu <i>dieser</i> Aussage?</div><div class="opts"></div></div>`);
+    const btns = opts.map(o => { const ob = h(`<button class="opt">${fmt(o)}</button>`); w.querySelector(".opts").append(ob); return [ob, o]; });
+    btns.forEach(([ob, o]) => ob.onclick = () => {
+      btns.forEach(([x, xo]) => { x.disabled = true; if (xo === s.expl) x.classList.add("right"); else if (x === ob) x.classList.add("wrong"); });
+      finish(a, o);
+    });
+    c.append(w);
+    w.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
 }
 
 function nextBtn(c, next) {

@@ -1,3 +1,7 @@
+@font-face{font-family:"STIX Two";src:url(fonts/stix-text-Regular.woff2) format("woff2");font-style:normal;font-weight:400 700;font-display:swap}
+@font-face{font-family:"STIX Two";src:url(fonts/stix-text-Italic.woff2) format("woff2");font-style:italic;font-weight:400 700;font-display:swap}
+@font-face{font-family:"STIX Math";src:url(fonts/stix-math.woff2) format("woff2");font-display:swap;
+  unicode-range:U+00AC,U+00B1,U+00D7,U+00F7,U+2190-23FF,U+25A0-25FF,U+27C0-27EF,U+2980-2AFF,U+2212}
 :root{
   --bg:#f4f5fb; --card:#ffffff; --ink:#151a33; --muted:#5d6486; --line:#dde0ee;
   --brand:#2f3f9e; --brand-ink:#ffffff; --brand-soft:#e6e9fb;
@@ -40,7 +44,7 @@ main{max-width:640px;margin:0 auto;padding:16px}
 .chip{display:inline-block;font-size:12px;padding:3px 8px;border-radius:999px;background:var(--brand-soft);color:var(--ink);margin:0 6px 6px 0}
 .chip.warn{background:var(--idk-soft);color:var(--idk)}
 .stem{color:var(--muted);margin:6px 0 12px}
-.stmt{font-size:18px;font-weight:600;margin:0 0 4px}
+.stmt{font-size:18px;margin:0 0 4px}
 .answers{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .answers .idk{grid-column:1 / -1}
 .ans{border:0;border-radius:14px;padding:16px;font-size:17px;font-weight:700;cursor:pointer}
@@ -73,11 +77,18 @@ main{max-width:640px;margin:0 auto;padding:16px}
 .sec.locked{opacity:.5;cursor:default;border-style:dashed}
 .sec small{display:block;font-size:11px;opacity:.8}
 select{width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px}
-table.mx{display:inline-table;border-collapse:separate;border-spacing:8px 0;vertical-align:middle;margin:2px 2px;
-  border-left:1.5px solid currentColor;border-right:1.5px solid currentColor;border-radius:5px;padding:1px 0;font-weight:inherit}
-table.mx td{text-align:center;padding:0;line-height:1.25}
+/* Mathe-Satz: STIX (Lehrbuch-Schrift), Symbole aus STIX Math, Variablen kursiv */
+.m{font-family:"STIX Math","STIX Two","Cambria Math",Georgia,serif;font-size:1.12em;line-height:1.5;font-weight:400}
+.m i{font-style:italic}
+.mx{display:inline-flex;align-items:stretch;vertical-align:middle;margin:3px 3px;font-style:normal}
+.mx::before,.mx::after{content:"";width:.3em;border:1.3px solid currentColor}
+.mx::before{border-right:0;border-radius:.7em 0 0 .7em / 50% 0 0 50%}
+.mx::after{border-left:0;border-radius:0 .7em .7em 0 / 0 50% 50% 0}
+.mx table{border-collapse:separate;border-spacing:.6em .05em;margin:.1em -.2em}
+.mx td{text-align:center;padding:0;line-height:1.25}
 .ov{text-decoration:overline}
-sup,sub{font-size:.72em;line-height:0}
+.m sup,.m sub{font-size:.72em;line-height:0;position:relative;vertical-align:baseline}
+.m sup{top:-.5em} .m sub{top:.3em}
 .stbl{width:100%;border-collapse:collapse;font-size:14px}
 .stbl td{padding:6px 0;border-bottom:1px solid var(--line)}
 .stbl td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:8px}
@@ -93,3 +104,24 @@ sup,sub{font-size:.72em;line-height:0}
 .opt.right{border-color:var(--ok);background:var(--ok-soft)}
 .opt.wrong{border-color:var(--bad);background:var(--bad-soft)}
 .opt:disabled{cursor:default;color:var(--ink)}
+/* Feedback-Extras */
+.extras{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.extras details{flex-basis:100%}
+.linkbtn{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:10px;padding:7px 10px;font-size:13px;cursor:pointer}
+.linkbtn.on{border-color:var(--idk);color:var(--idk);background:var(--idk-soft)}
+details.thbox{background:var(--brand-soft);border-radius:12px;padding:8px 12px}
+details.thbox summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--brand)}
+/* Theorie */
+.thsec h4{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.thsec h4:first-child{margin-top:0}
+.th{padding:8px 0;border-bottom:1px solid var(--line)}
+.th:last-child{border-bottom:0}
+.th>b{display:block;font-size:15px;color:var(--brand)}
+.th.g>b{color:var(--bad)} .th.f{color:var(--idk)}
+/* Lernkarte */
+.flash .front{font-size:19px;margin:6px 0 4px}
+.flash .back{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.kind{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--brand)}
+/* Begründung */
+.why{margin-top:14px}
+.why .lbl2{font-weight:700;margin-bottom:6px}
