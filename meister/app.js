@@ -547,10 +547,13 @@ const GEN = {
 };
 
 // ================= Lernzeit messen =================
-let lastAct = Date.now();
-["pointerdown", "keydown", "scroll"].forEach(ev => addEventListener(ev, () => lastAct = Date.now(), { passive: true }));
+// Zählt nur auf Lern-Bildschirmen und nur, wenn in den letzten 45 s getippt/geschrieben wurde.
+const LEARN = new Set(["konzept", "review", "gen", "zooQuiz", "zooDetail"]);
+let lastAct = 0;
+["pointerdown", "keydown", "input"].forEach(ev => addEventListener(ev, () => lastAct = Date.now(), { passive: true }));
+if (DB.tv !== 2) { DB.time = {}; DB.tv = 2; save(); } // alte, falsch gezählte Zeit verwerfen
 setInterval(() => {
-  if (document.visibilityState !== "visible" || Date.now() - lastAct > 90000) return;
+  if (document.visibilityState !== "visible" || !LEARN.has(cur) || Date.now() - lastAct > 45000) return;
   DB.time[today()] = (DB.time[today()] || 0) + 10; save();
 }, 10000);
 

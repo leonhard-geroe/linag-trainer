@@ -1,4 +1,4 @@
-const CACHE = "meister-v2";
+const CACHE = "meister-v3";
 const FILES = ["./", "index.html", "app.css", "app.js", "data/k2.js", "data/zoo.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "../fonts/stix-text-Regular.woff2", "../fonts/stix-text-Italic.woff2", "../fonts/stix-math.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
