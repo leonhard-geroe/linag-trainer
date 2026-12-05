@@ -22,16 +22,21 @@ for (const m of (window.MC || [])) {
   ITEMS.push({ kind: "mc", id: m.id, mc: m, sec: m.sec, hint: m.h || HINTS[m.sec] });
 }
 const ITEM_BY_ID = Object.fromEntries(ITEMS.map(x => [x.id, x]));
+// Ausführliche Erklärungen (data/xpl*.js), Schlüssel = Aussagen-/MC-ID
+const XPL = window.XPL || {};
+const xplHTML = id => XPL[id] ? `<div class="xpl"><span class="kind">Ausführlich</span>${fmt(XPL[id])}</div>` : "";
 
 // Theorie & Lernkarten (Definitionen, Sätze, Gegenbeispiele)
 const TH = window.THEORY || {};
-const TH_KIND = { d: "Definition", s: "Satz", g: "Gegenbeispiel" };
+// Lernkarten = Begriffe aus dem Lexikon (Begriff → Definition, Anschauung, Beispiel)
+const GL = window.GLOSSARY || {};
 const CARDS = [];
-for (const sec of SEC_ORDER) {
-  const t = TH[sec]; if (!t) continue;
-  for (const k of ["d", "s", "g"]) (t[k] || []).forEach((x, i) =>
-    CARDS.push({ kind: "card", id: `th-${sec}-${k}${i}`, sec, type: k, front: x[0], back: x[1] }));
-}
+for (const sec of SEC_ORDER) (GL[sec] || []).forEach((x, i) =>
+  CARDS.push({ kind: "card", id: `gl-${sec}-${i}`, sec, term: x[0], def: x[1], idea: x[2], ex: x[3] }));
+const has = x => x && x !== "—";
+const cardBack = k => `<div>${fmt(k.def)}</div>` +
+  (has(k.idea) ? `<div class="gl"><span class="kind">Anschaulich</span>${fmt(k.idea)}</div>` : "") +
+  (has(k.ex) ? `<div class="gl"><span class="kind">Beispiel</span>${fmt(k.ex)}</div>` : "");
 
 // Begründungs-Modus: 2 falsche Begründungen aus demselben Abschnitt (notfalls Kapitel)
 function reasonsFor(s) {
@@ -167,16 +172,18 @@ function feedback(c, res, hinted, head, body) {
 
 // Theorie-Box zum Abschnitt (aufklappbar)
 function theoryHTML(sec) {
-  const t = TH[sec]; if (!t) return "";
+  const t = TH[sec] || {};
+  const terms = CARDS.filter(k => k.sec === sec);
   const block = (k, title) => (t[k] && t[k].length) ? `<h4>${title}</h4>` + t[k].map(x =>
     `<div class="th ${k}"><b>${fmt(x[0])}</b>${fmt(x[1])}</div>`).join("") : "";
-  return `<div class="thsec">${block("d", "Definitionen")}${block("s", "Sätze")}${block("g", "Gegenbeispiele")}` +
+  const tb = terms.length ? `<h4>Begriffe</h4>` + terms.map(k => `<div class="th"><b>${fmt(k.term)}</b>${cardBack(k)}</div>`).join("") : "";
+  return `<div class="thsec">${tb}${block("s", "Sätze")}${block("g", "Gegenbeispiele")}` +
     ((t.f && t.f.length) ? `<h4>Typische Fallen</h4>` + t.f.map(x => `<div class="th f">⚠ ${fmt(x)}</div>`).join("") : "") + `</div>`;
 }
 // Unter dem Feedback: Theorie aufklappen + „Erklärung zu knapp“ markieren
 function extras(c, s) {
   const e = h(`<div class="extras"></div>`);
-  if (TH[s.sec]) e.append(h(`<details class="thbox"><summary>📖 Theorie zu ${s.sec} ${esc(SEC_TITLE[s.sec])}</summary>${theoryHTML(s.sec)}</details>`));
+  if (TH[s.sec] || GL[s.sec]) e.append(h(`<details class="thbox"><summary>📖 Theorie zu ${s.sec} ${esc(SEC_TITLE[s.sec])}</summary>${theoryHTML(s.sec)}</details>`));
   const f = h(`<button class="linkbtn">⚑ Erklärung zu knapp</button>`);
   const upd = () => { f.classList.toggle("on", !!DB.flag[s.id]); f.textContent = DB.flag[s.id] ? "⚑ markiert – wird ausführlicher erklärt" : "⚑ Erklärung zu knapp"; };
   f.onclick = () => { if (DB.flag[s.id]) delete DB.flag[s.id]; else DB.flag[s.id] = Date.now(); save(); upd(); };
@@ -214,7 +221,7 @@ const SCREENS = {
     add(`Multiple Choice (${nMc})`, "Eine oder mehrere richtige Antworten", () => go("train", "mc"), false, !nMc);
     add(`Fehler wiederholen (${mist})`, "Falsch oder mit „weiß nicht“ beantwortete Fragen", () => go("train", "mist"), false, !mist);
     add("Prüfungssimulation", `Bis zu 15 Aufgaben à 3 Teilfragen · Punkte 4/1/0 · ${nTasks} Aufgaben verfügbar`, () => go("exam"), false, !nTasks);
-    add("Theorie & Lernkarten", `Definitionen, Sätze, Gegenbeispiele · ${CARDS.length} Karten`, () => go("theory"));
+    add("Theorie & Begriffe", `Begriffe als Lernkarten · Sätze · Gegenbeispiele`, () => go("theory"));
     add("Themen wählen", `${SEC_ORDER.filter(selected).length} Abschnitte aktiv`, () => go("topics"));
     add("Statistik", "Trefferquote pro Abschnitt", () => go("stats"));
     add("Einstellungen", "Stoffstand, Fortschritt zurücksetzen", () => go("settings"));
@@ -292,7 +299,7 @@ const SCREENS = {
         const mark = r === 1 ? "✓ richtig" : r === 0 ? "✗ falsch" : "– weiß nicht";
         c.append(h(`<div class="part"><span class="lbl">(${LETTERS[i]})</span>${fmt(it[0])}
           <div class="small" style="margin-top:6px"><span class="res ${cls}">${mark}</span> · Lösung: <b>${ansWord(it[1])}</b></div>
-          <div class="small muted">${fmt(it[2])}</div></div>`));
+          <div class="small muted">${fmt(it[2])}</div>${xplHTML(t.id + "-" + LETTERS[i])}</div>`));
       });
       return c;
     });
@@ -358,23 +365,21 @@ const SCREENS = {
   },
 
   theory() {
-    titleEl.textContent = "Theorie & Lernkarten";
+    titleEl.textContent = "Theorie & Begriffe";
     const act = CARDS.filter(x => selected(x.sec));
     const sure = act.filter(x => (DB.prog[x.id]?.box || 0) >= 2).length;
     const top = h(`<div class="menu" style="margin-bottom:14px"></div>`);
-    const b1 = h(`<button class="btn primary">Lernkarten üben<span class="sub">${sure} von ${act.length} Karten sicher · aus den aktiven Themen</span></button>`);
+    const b1 = h(`<button class="btn primary">Begriffe lernen<span class="sub">${sure} von ${act.length} Begriffen sicher · aus den aktiven Themen</span></button>`);
     b1.disabled = !act.length; b1.onclick = () => go("cards", "active");
-    const b2 = h(`<button class="btn">Nur Gegenbeispiele<span class="sub">Standard-Gegenbeispiele für Falsch-Aussagen</span></button>`);
-    b2.onclick = () => go("cards", "g");
-    top.append(b1, b2); view.append(top);
+    top.append(b1); view.append(top);
     view.append(h(`<p class="small muted">Abschnitt antippen für die Zusammenfassung. 🔒 = noch nicht in der Vorlesung, aber schon lesbar.</p>`));
     for (const ch of Object.keys(CHAPTERS)) {
-      const secs = SEC_ORDER.filter(x => x.split(".")[0] === ch && TH[x]);
+      const secs = SEC_ORDER.filter(x => x.split(".")[0] === ch && (TH[x] || GL[x]));
       if (!secs.length) continue;
       const c = h(`<div class="card chap"><h3>Kapitel ${ch} · ${esc(CHAPTERS[ch])}</h3><div class="secs"></div></div>`);
       for (const x of secs) {
         const n = CARDS.filter(k => k.sec === x).length;
-        const b = h(`<button class="sec">${unlocked(x) ? "" : "🔒 "}${x} ${esc(SEC_TITLE[x])}<small>${n} Karten</small></button>`);
+        const b = h(`<button class="sec">${unlocked(x) ? "" : "🔒 "}${x} ${esc(SEC_TITLE[x])}<small>${n} Begriffe</small></button>`);
         b.onclick = () => go("theorySec", x);
         c.querySelector(".secs").append(b);
       }
@@ -389,33 +394,31 @@ const SCREENS = {
     const nq = ITEMS.filter(x => x.sec === sec).length;
     const b1 = h(`<button class="btn primary">Fragen zu ${sec} üben<span class="sub">${nq} Fragen (Wahr/Falsch + Multiple Choice)</span></button>`);
     b1.disabled = !nq; b1.onclick = () => go("train", "sec:" + sec);
-    const b2 = h(`<button class="btn">Lernkarten zu ${sec}</button>`);
+    const b2 = h(`<button class="btn">Begriffe zu ${sec} lernen</button>`);
     b2.onclick = () => go("cards", "sec:" + sec);
     m.append(b1, b2); view.append(m);
   },
 
   cards(mode) {
     const secMode = mode.startsWith("sec:") ? mode.slice(4) : null;
-    titleEl.textContent = secMode ? `Lernkarten ${secMode}` : mode === "g" ? "Gegenbeispiele" : "Lernkarten";
-    const pool = () => secMode ? CARDS.filter(x => x.sec === secMode)
-      : CARDS.filter(x => selected(x.sec) && (mode !== "g" || x.type === "g"));
+    titleEl.textContent = secMode ? `Begriffe ${secMode}` : "Begriffe lernen";
+    const pool = () => secMode ? CARDS.filter(x => x.sec === secMode) : CARDS.filter(x => selected(x.sec));
     let n = 0, right = 0;
     const next = () => {
       const k = pick(pool());
       view.innerHTML = "";
       if (!k) { view.append(h(`<div class="card empty"><p>Keine Karten in den gewählten Themen.</p></div>`)); return; }
       recent = [k.id, ...recent].slice(0, 6);
-      const ask = k.type === "d" ? "Wie ist das definiert?" : k.type === "s" ? "Was besagt der Satz?" : "Stimmt das? Finde ein Gegenbeispiel.";
       const c = h(`<div class="card flash">
         <div>${secChip(k.sec)}</div>
-        <div class="kind" style="margin-top:6px">${TH_KIND[k.type]}</div>
-        <div class="front">${fmt(k.front)}</div>
-        <div class="small muted">${ask} Erst selbst überlegen, dann aufdecken.</div>
+        <div class="kind" style="margin-top:6px">Was bedeutet …?</div>
+        <div class="front">${fmt(k.term)}</div>
+        <div class="small muted">Erklär es dir in eigenen Worten (am besten mit Beispiel), dann aufdecken.</div>
         <div class="answers"><button class="ans idk reveal">Aufdecken</button></div></div>`);
       view.append(c);
       c.querySelector(".reveal").onclick = () => {
         c.querySelector(".answers").remove();
-        c.append(h(`<div class="back">${fmt(k.back)}</div>`));
+        c.append(h(`<div class="back">${cardBack(k)}</div>`));
         const a = h(`<div class="answers"><button class="ans t">Gewusst ✓</button><button class="ans f">Nicht gewusst ✗</button></div>`);
         const rate = res => { record(k, res, false); n++; if (res === 1) right++; topinfo.textContent = `${right}/${n}`; save(); next(); };
         a.querySelector(".t").onclick = () => rate(1);
@@ -484,7 +487,7 @@ function renderTF(s, done, next) {
     c.querySelector(".answers").remove();
     c.querySelector(".hintbtn")?.remove();
     const head = (res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.") + ` Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`;
-    feedback(c, res, hinted, head, fmt(s.expl));
+    feedback(c, res, hinted, head, fmt(s.expl) + xplHTML(s.id));
     extras(c, s);
     nextBtn(c, next);
   });
@@ -524,7 +527,7 @@ function renderMC(s, done, next) {
     c.querySelector(".hintbtn")?.remove();
     const sol = m.c.map(i => fmt(m.o[i])).join(" · ");
     const head = res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.";
-    feedback(c, res, hinted, head, `<div>Lösung: ${sol}</div><div style="margin-top:4px">${fmt(m.e)}</div>`);
+    feedback(c, res, hinted, head, `<div>Lösung: ${sol}</div><div style="margin-top:4px">${fmt(m.e)}</div>${xplHTML(s.id)}`);
     extras(c, s);
     nextBtn(c, next);
   };
@@ -566,7 +569,7 @@ function renderWhy(s, done, next) {
     c.querySelector(".hintbtn")?.remove();
     const head = a === 2 ? "Weiß nicht." : ansOk && whyOk ? "Richtig – mit Begründung!"
       : ansOk ? "Antwort stimmt, Begründung nicht – das war wohl geraten." : "Leider falsch.";
-    feedback(c, res, hinted, `${head} Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`, `<div>Begründung: ${fmt(s.expl)}</div>`);
+    feedback(c, res, hinted, `${head} Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`, `<div>Begründung: ${fmt(s.expl)}</div>${xplHTML(s.id)}`);
     extras(c, s);
     nextBtn(c, next);
   };

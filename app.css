@@ -125,3 +125,7 @@ details.thbox summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--
 /* Begründung */
 .why{margin-top:14px}
 .why .lbl2{font-weight:700;margin-bottom:6px}
+.gl{margin-top:8px}
+.gl .kind{display:block;font-size:11px;margin-bottom:1px}
+.xpl{margin-top:10px;padding-top:10px;border-top:1px solid rgba(127,127,127,.25)}
+.xpl .kind{display:block;font-size:11px;margin-bottom:2px}
