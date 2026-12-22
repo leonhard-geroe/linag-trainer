@@ -1,15 +1,15 @@
 {
   "id": "./",
-  "name": "LinAG Trainer",
-  "short_name": "LinAG",
-  "description": "Wahr/Falsch-Training für Lineare Algebra und Geometrie 1",
+  "name": "LinAG 1",
+  "short_name": "LinAG 1",
+  "description": "Schnelltest und Prüfungssimulation für Lineare Algebra und Geometrie 1",
   "lang": "de",
   "start_url": "./index.html",
   "scope": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#1f2a5a",
-  "theme_color": "#1f2a5a",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "icons/icon-192.png",

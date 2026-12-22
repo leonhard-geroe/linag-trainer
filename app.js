@@ -1,609 +1,474 @@
 "use strict";
-// ---------- Daten aufbereiten ----------
-const SEC_ORDER = SECTIONS.map(s => s[0]);
-const SEC_TITLE = Object.fromEntries(SECTIONS);
-const secIdx = s => SEC_ORDER.indexOf(s);
-const LETTERS = ["A", "B", "C"];
-const HINTS = window.SEC_HINT || {};
+/* LinAG 1: Schnelltest und Prüfungssimulation.
+   Daten: data/kap*.js (Aufgaben), data/stoff.js (Nachschlagen), data/sections.js (Abschnitte, Stoffstand). */
 
-// Aufgaben (Wahr/Falsch mit 3 Teilfragen)
-const TASKS = Q.filter(q => secIdx(q.sec) >= 0);
-// Alle Übungseinheiten: Einzelaussagen (tf) + Multiple Choice (mc)
-const ITEMS = [];
-for (const q of TASKS) {
-  q.s.forEach((it, i) => {
-    const sec = it[3] && secIdx(it[3]) >= 0 ? it[3] : q.sec;
-    ITEMS.push({ kind: "tf", id: q.id + "-" + LETTERS[i], task: q, i, text: it[0], ans: it[1], expl: it[2], sec,
-      hint: (q.h && q.h[i]) || HINTS[sec] });
-  });
-}
-for (const m of (window.MC || [])) {
-  if (secIdx(m.sec) < 0) continue;
-  ITEMS.push({ kind: "mc", id: m.id, mc: m, sec: m.sec, hint: m.h || HINTS[m.sec] });
-}
-const ITEM_BY_ID = Object.fromEntries(ITEMS.map(x => [x.id, x]));
-// Ausführliche Erklärungen (data/xpl*.js), Schlüssel = Aussagen-/MC-ID
-const XPL = window.XPL || {};
-const xplHTML = id => XPL[id] ? `<div class="xpl"><span class="kind">Ausführlich</span>${fmt(XPL[id])}</div>` : "";
+const BUCHSTABEN = ["A", "B", "C"];
+const ABSCHNITTE = SECTIONS.map(s => s[0]);
+const TITEL = Object.fromEntries(SECTIONS);
+const rang = sec => ABSCHNITTE.indexOf(sec);
+const kapitelVon = sec => sec.split(".")[0];
+const KAPITEL = [...new Set(ABSCHNITTE.map(kapitelVon))];
 
-// Theorie & Lernkarten (Definitionen, Sätze, Gegenbeispiele)
-const TH = window.THEORY || {};
-// Lernkarten = Begriffe aus dem Lexikon (Begriff → Definition, Anschauung, Beispiel)
-const GL = window.GLOSSARY || {};
-const CARDS = [];
-for (const sec of SEC_ORDER) (GL[sec] || []).forEach((x, i) =>
-  CARDS.push({ kind: "card", id: `gl-${sec}-${i}`, sec, term: x[0], def: x[1], idea: x[2], ex: x[3] }));
-const has = x => x && x !== "—";
-const cardBack = k => `<div>${fmt(k.def)}</div>` +
-  (has(k.idea) ? `<div class="gl"><span class="kind">Anschaulich</span>${fmt(k.idea)}</div>` : "") +
-  (has(k.ex) ? `<div class="gl"><span class="kind">Beispiel</span>${fmt(k.ex)}</div>` : "");
-
-// Begründungs-Modus: 2 falsche Begründungen aus demselben Abschnitt (notfalls Kapitel)
-function reasonsFor(s) {
-  const other = x => x.kind === "tf" && x.task !== s.task && x.expl && x.expl.length >= 25 && x.expl !== s.expl;
-  let c = ITEMS.filter(x => other(x) && x.sec === s.sec);
-  if (c.length < 4) c = c.concat(ITEMS.filter(x => other(x) && x.sec !== s.sec && x.sec.split(".")[0] === s.sec.split(".")[0]));
-  const seen = new Set([s.expl]); const uniq = [];
-  for (const x of shuffle(c.slice())) if (!seen.has(x.expl)) { seen.add(x.expl); uniq.push(x); }
-  // möglichst je eine Begründung für „wahr“ und für „falsch“
-  const a = uniq.find(x => x.ans === s.ans), b = uniq.find(x => x.ans !== s.ans);
-  const pickd = [a, b].filter(Boolean);
-  for (const x of uniq) { if (pickd.length >= 2) break; if (!pickd.includes(x)) pickd.push(x); }
-  return pickd.length < 2 ? null : pickd.map(x => x.expl);
-}
+// ---------- Fragen ----------
+// Jede Teilaussage ist im Schnelltest eine eigene Frage. Die Kennung (z. B. p250117-7-B) ist der
+// Schlüssel für den gespeicherten Fortschritt und darf sich nicht ändern.
+const FRAGEN = [];
+for (const a of AUFGABEN) a.s.forEach((x, i) =>
+  FRAGEN.push({ art: "wf", id: `${a.id}-${BUCHSTABEN[i]}`, sec: x.sec || a.sec, a, text: x.t, loesung: x.a, warum: x.w, tipp: x.h }));
+for (const m of MC) FRAGEN.push({ art: "mc", id: m.id, sec: m.sec, m, warum: m.w, tipp: m.h });
+const FRAGE = Object.fromEntries(FRAGEN.map(f => [f.id, f]));
+const AUFGABE = Object.fromEntries(AUFGABEN.map(a => [a.id, a]));
 
 // ---------- Speicher ----------
-const KEY = "linag.v1";
-function load() {
-  try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
-}
-const DB = Object.assign({ prog: {}, stand: STAND_DEFAULT, off: [], exams: [], flag: {} }, load());
-if (secIdx(DB.stand) < 0) DB.stand = STAND_DEFAULT;
-function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} }
-// Neuer Stoffstand per Update → lokalen Stand mitziehen (nur nach vorne)
+const SCHLUESSEL = "linag.v1";
+const DB = { prog: {}, stand: STAND_DEFAULT, off: [], exams: [], flag: {}, mc: true };
+try { Object.assign(DB, JSON.parse(localStorage.getItem(SCHLUESSEL)) || {}); } catch (e) { /* leer oder unlesbar: neu beginnen */ }
+if (rang(DB.stand) < 0) DB.stand = STAND_DEFAULT;
+function speichern() { try { localStorage.setItem(SCHLUESSEL, JSON.stringify(DB)); } catch (e) { /* Speicher voll oder gesperrt */ } }
+// Kommt mit einem Update neuer Stoff dazu, rückt der eigene Stand mit (nur nach vorne).
 if (DB.lastDefault !== STAND_DEFAULT) {
-  if (secIdx(STAND_DEFAULT) > secIdx(DB.stand)) DB.stand = STAND_DEFAULT;
-  DB.lastDefault = STAND_DEFAULT; save();
+  if (rang(STAND_DEFAULT) > rang(DB.stand)) DB.stand = STAND_DEFAULT;
+  DB.lastDefault = STAND_DEFAULT;
+  speichern();
 }
 
-const unlocked = sec => secIdx(sec) <= secIdx(DB.stand);
-const selected = sec => unlocked(sec) && !DB.off.includes(sec);
-const activeItems = (kind) => ITEMS.filter(s => selected(s.sec) && (!kind || s.kind === kind));
-const activeTasks = () => TASKS.filter(t => selected(t.sec));
-const P = id => DB.prog[id] || (DB.prog[id] = { box: 0, seen: 0, ok: 0, bad: 0, t: 0 });
-const isMistake = s => { const p = DB.prog[s.id]; return p && p.bad > 0 && p.box < 2; };
+const behandelt = sec => rang(sec) >= 0 && rang(sec) <= rang(DB.stand);
+const gewaehlt = sec => behandelt(sec) && !DB.off.includes(sec);
+const istSicher = f => (DB.prog[f.id]?.box || 0) >= 2;
+const istFehler = f => { const p = DB.prog[f.id]; return !!p && p.bad > 0 && p.box < 2; };
 
-// res: 1 richtig, 0 falsch, 2 weiß nicht; hinted: Tipp benutzt
-function record(s, res, hinted) {
-  const p = P(s.id);
+// ergebnis: 1 richtig, 0 falsch, 2 weiß nicht. Mit Tipp gelöst zählt, macht aber noch nicht „sicher“.
+function merken(id, ergebnis, mitTipp) {
+  const p = DB.prog[id] || (DB.prog[id] = { box: 0, seen: 0, ok: 0, bad: 0, t: 0 });
   p.seen++; p.t = Date.now();
-  if (res === 1) { p.ok++; if (!hinted) p.box = Math.min(p.box + 1, 5); }
+  if (ergebnis === 1) { p.ok++; if (!mitTipp) p.box = Math.min(p.box + 1, 5); }
   else { p.bad++; p.box = 0; }
 }
 
-// ---------- Formatierung ----------
-// Abkürzungen wie „z. B.“ dürfen nicht kursiv werden
-const ABBR = /\b(z|Z|d|D|i|I|u|U|o|O|s|S|v|V)\. ?([a-zA-Z])\./g;
-function mathText(t) {
-  const keep = [];
-  t = t.replace(ABBR, m => { keep.push(m); return "\u0001" + (keep.length - 1) + "\u0002"; });
-  // Bindestrich als Rechenzeichen → echtes Minus
-  t = t.replace(/(^|[\s(\[{=,;:/|])-(?=[\s\p{N}\p{L}(∞])/gu, "$1−");
-  // einzelne lateinische Buchstaben = Variablen → kursiv
-  t = t.replace(/(^|[^\p{L}\p{N}\u0001'’])([A-Za-z])(?![\p{L}\p{N}])/gu, "$1<i>$2</i>");
-  return t.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i]);
+// Falsch Beantwortetes kommt am häufigsten, Neues oft, Sicheres selten.
+let zuletzt = [];
+function naechsteFrage(vorrat) {
+  const kandidaten = vorrat.length > 6 ? vorrat.filter(f => !zuletzt.includes(f.id)) : vorrat;
+  const gewichte = kandidaten.map(f => {
+    const p = DB.prog[f.id];
+    return !p || !p.seen ? 3 : p.box === 0 ? 8 : 4 / 2 ** p.box;
+  });
+  let r = Math.random() * gewichte.reduce((a, b) => a + b, 0);
+  const i = gewichte.findIndex(g => (r -= g) <= 0);
+  const f = kandidaten[i < 0 ? kandidaten.length - 1 : i];
+  if (f) zuletzt = [f.id, ...zuletzt].slice(0, 6);
+  return f;
 }
-function fmt(str) {
-  // HTML-Sonderzeichen escapen (nur <span class=ov> aus den Daten bleibt erlaubt)
-  let s = String(str).replace(/&/g, "&amp;").replace(/<(?!\/?span\b)/g, "&lt;");
-  s = s.replace(/\[\[([^\]]+)\]\]/g, (_, m) =>
-    '<span class="mx"><table>' + m.split(";").map(r =>
-      "<tr>" + r.split(",").map(c => "<td>" + c.trim() + "</td>").join("") + "</tr>").join("") + "</table></span>");
-  s = s.replace(/_\{([^}]*)\}/g, "<sub>$1</sub>");
-  s = s.replace(/\^\{([^}]*)\}/g, "<sup>$1</sup>");
-  s = s.replace(/\^([\p{L}\p{N}*])/gu, "<sup>$1</sup>");
-  s = s.replace(/_([\p{L}\p{N}])/gu, "<sub>$1</sub>");
-  s = s.split(/(<[^>]*>)/).map(p => p.startsWith("<") ? p : mathText(p)).join("");
-  return `<span class="m">${s}</span>`;
+
+function mischen(liste) {
+  const a = liste.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
 }
-const h = (html) => { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; };
+
+// ---------- Text mit Formeln ----------
+const MAKROS = {
+  "\\R": "\\mathbb{R}", "\\Q": "\\mathbb{Q}", "\\Z": "\\mathbb{Z}", "\\N": "\\mathbb{N}", "\\C": "\\mathbb{C}",
+  "\\Rang": "\\operatorname{Rang}", "\\Bild": "\\operatorname{Bild}", "\\GL": "\\mathrm{GL}", "\\id": "\\mathrm{id}",
+  "\\sgn": "\\operatorname{sgn}", "\\ch": "\\operatorname{char}", "\\m": "\\begin{pmatrix}#1\\end{pmatrix}",
+};
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const ansWord = a => a === 1 ? "Wahr" : "Falsch";
-const srcChip = t => `<span class="chip">${esc(t.src)}</span>` + (t.off === 0 ? `<span class="chip warn">Lösung inoffiziell</span>` : "");
-const secChip = sec => `<span class="chip">${sec} ${esc(SEC_TITLE[sec])}</span>`;
+const formelCache = new Map();
+function formel(tex) {
+  if (!formelCache.has(tex)) {
+    const html = katex.renderToString(tex, { throwOnError: false, macros: { ...MAKROS } });
+    // Kurze Formeln und einzelne Matrizen bleiben in einer Zeile, sonst steht „det A =“ allein am Zeilenende.
+    const matrizen = tex.split("\\m{").length - 1;
+    const laenge = tex.replace(/\\m\{[^}]*\}/g, "").replace(/\\(dim|ker|det|min|max|sgn|ch|id|GL|Rang|Bild)(?![a-zA-Z])/g, "$1").replace(/\\[a-zA-Z]+\s?/g, "x").replace(/[\s{}_^\\]/g, "").length;
+    const klassen = [laenge <= (matrizen ? 8 : 18) && matrizen < 2 && "nb", matrizen && "matrix"].filter(Boolean).join(" ");
+    formelCache.set(tex, klassen ? `<span class="${klassen}">${html}</span>` : html);
+  }
+  return formelCache.get(tex);
+}
+// Text enthält Formeln als $…$. Satzzeichen direkt an einer Formel kommen mit in die Formel,
+// sonst kann der Browser davor umbrechen und ein Punkt steht allein in der nächsten Zeile.
+function satz(text) {
+  const t = String(text).split("$");
+  for (let i = 1; i < t.length; i += 2) {
+    const vor = t[i - 1].match(/\($/), nach = t[i + 1].match(/^(?:[.,;:!?)]+|-[a-zäöü]{1,3}(?![a-zäöü])|-)/);
+    if (vor) { t[i - 1] = t[i - 1].slice(0, -1); t[i] = "\\text{(}" + t[i]; }
+    if (nach) { t[i + 1] = t[i + 1].slice(nach[0].length); t[i] += `\\text{${nach[0]}}`; }
+  }
+  return t.map((x, i) => i % 2 ? formel(x) : esc(x)).join("");
+}
+function absaetze(text) {
+  return text.split("\n").map(z => {
+    const m = z.match(/^(Gegenbeispiel(?: \([^)]*\))?|Merke|Achtung):\s*/);
+    return `<p>${m ? `<b>${esc(m[1])}:</b> ${satz(z.slice(m[0].length))}` : satz(z)}</p>`;
+  }).join("");
+}
+
+// ---------- Seitengerüst ----------
+const blatt = document.getElementById("blatt");
+const leiste = document.getElementById("leiste");
+const standEl = document.getElementById("stand");
+const zurueckEl = document.getElementById("zurueck");
+const dialog = document.getElementById("dialog");
+let tasten = null; // Tastenkürzel der aktuellen Seite
+
+const $ = (sel, in_ = blatt) => in_.querySelector(sel);
+const $$ = (sel, in_ = blatt) => [...in_.querySelectorAll(sel)];
+function unten(html) { leiste.innerHTML = html; leiste.hidden = !html; }
+
+function dialogZeigen(html, bereit) {
+  dialog.innerHTML = html;
+  $$("[data-zu]", dialog).forEach(b => b.onclick = () => dialog.close());
+  if (bereit) bereit();
+  dialog.showModal();
+  dialog.scrollTop = 0;
+}
+dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
+
+function frageStellen(titel, text, ja, nein, beiJa) {
+  dialogZeigen(`<h2 id="dialog-titel">${titel}</h2><p class="hilfe">${text}</p>
+    <div class="dialog-knoepfe"><button class="knopf voll" id="ja">${ja}</button><button class="knopf" data-zu>${nein}</button></div>`,
+    () => { $("#ja", dialog).onclick = () => { dialog.close(); beiJa(); }; });
+}
+
+// ---------- Übersicht ----------
+function seiteUebersicht() {
+  const lauf = DB.lauf, letzte = DB.letzte;
+  const secsAlle = ABSCHNITTE.filter(behandelt), secsAn = secsAlle.filter(gewaehlt);
+  const beantwortet = lauf ? lauf.a.flat().filter(x => x !== null).length : 0;
+  const kapitel = KAPITEL.map(k => {
+    const secs = ABSCHNITTE.filter(s => kapitelVon(s) === k && behandelt(s));
+    if (!secs.length) return "";
+    const zaehlen = fs => `${fs.filter(istSicher).length} / ${fs.length}`;
+    return `<details${sessionStorage.kapitel === k ? " open" : ""} data-k="${k}"><summary><b class="zahl">${k}</b><b>${esc(CHAPTERS[k])}</b>
+      <span class="zahl">${zaehlen(FRAGEN.filter(f => secs.includes(f.sec)))}</span></summary><ul>${secs.map(s =>
+      `<li><a href="#stoff/${s}"><span class="zahl">${s}</span><span>${esc(TITEL[s])}</span><span class="zahl">${zaehlen(FRAGEN.filter(f => f.sec === s))}</span></a></li>`).join("")}</ul></details>`;
+  }).join("");
+  blatt.innerHTML = `
+    <h1>Lineare Algebra und Geometrie 1</h1>
+    <ul class="wahl">
+      <li><a href="#test"><strong>Schnelltest</strong><span>Eine Aussage nach der anderen, sofort mit Begründung.${secsAn.length < secsAlle.length ? ` Ausgewählt: ${secsAn.length} von ${secsAlle.length} Abschnitten.` : ""}</span></a></li>
+      <li><a href="#pruefung"><strong>${lauf ? "Prüfung fortsetzen" : "Prüfungssimulation"}</strong>
+        <span>${lauf ? `${beantwortet} von ${lauf.ids.length * 3} Aussagen beantwortet.` : "15 Aufgaben mit je drei Aussagen, Punkte wie in der echten Prüfung."}</span></a>
+        ${letzte ? `<div class="neben"><a class="link" href="#ergebnis">Letztes Ergebnis: ${letzte.p} von ${letzte.max} Punkten</a></div>` : ""}</li>
+    </ul>
+    <section class="abschnitt">
+      <div class="spalten"><h2>Stoff</h2><span class="klein">sicher / gesamt</span></div>
+      <div class="stoff">${kapitel}</div>
+      <p><a class="link" href="#einstellungen">Einstellungen</a></p>
+    </section>`;
+  $$(".stoff details").forEach(d => d.ontoggle = () => {
+    if (d.open) sessionStorage.kapitel = d.dataset.k; else if (sessionStorage.kapitel === d.dataset.k) delete sessionStorage.kapitel;
+  });
+}
+
+// ---------- Nachschlagen ----------
+function stoffHtml(sec) {
+  const s = STOFF[sec];
+  if (!s) return "";
+  const eintrag = ([name, text, beispiel]) => `<dt>${satz(name)}</dt><dd>${satz(text)}</dd>${beispiel ? `<dd>Beispiel: ${satz(beispiel)}</dd>` : ""}`;
+  return `<div class="nachschlagen">
+    <h2>Begriffe</h2><dl>${s.b.map(eintrag).join("")}</dl>
+    <h2>Sätze</h2><dl>${s.s.map(eintrag).join("")}</dl>
+    ${s.f.length ? `<h2>Typische Irrtümer</h2><dl class="fehler">${s.f.map(([a, b]) => `<dt><b>Falsch:</b> ${satz(a)}</dt><dd>${satz(b)}</dd>`).join("")}</dl>` : ""}</div>`;
+}
+function seiteStoff(sec) {
+  if (!STOFF[sec]) return seiteUebersicht();
+  blatt.innerHTML = `<h1>${sec} ${esc(TITEL[sec])}</h1>${stoffHtml(sec)}`;
+  unten(`<a class="knopf voll" href="#test/${sec}">Diesen Abschnitt üben</a>`);
+}
+function nachschlagen(sec) {
+  dialogZeigen(`<h1 id="dialog-titel">${sec} ${esc(TITEL[sec])}</h1>${stoffHtml(sec)}
+    <div class="dialog-knoepfe"><button class="knopf" data-zu>Zurück zur Frage</button></div>`);
+}
+
+// ---------- Schnelltest ----------
+let nurFehler = false;
+let gesamt = 0, richtige = 0;
+
+function seiteTest(sec) {
+  gesamt = richtige = 0;
+  if (sec) nurFehler = false;
+  testFrage(sec);
+}
+function vorratFuer(sec) {
+  return FRAGEN.filter(f => (sec ? f.sec === sec : gewaehlt(f.sec)) && (DB.mc || f.art === "wf") && (!nurFehler || istFehler(f)));
+}
+function testKopf(sec) {
+  standEl.innerHTML = `${gesamt ? `${richtige} von ${gesamt} richtig` : ""} ${sec ? "" : '<button class="link" id="auswahl">Auswahl</button>'}`;
+  const b = $("#auswahl", standEl);
+  if (b) b.onclick = auswahlDialog;
+}
+function testFrage(sec) {
+  testKopf(sec);
+  tasten = null;
+  const f = naechsteFrage(vorratFuer(sec));
+  window.scrollTo(0, 0);
+  if (!f) {
+    blatt.innerHTML = `<h1>${nurFehler ? "Keine offenen Fehler" : "Keine Fragen in dieser Auswahl"}</h1>
+      <p class="hilfe">${nurFehler ? "Alles, was du einmal falsch hattest, sitzt inzwischen." : "Wähle mindestens einen Abschnitt aus."}</p>`;
+    unten(nurFehler ? '<button class="knopf voll" id="alle">Alle Fragen üben</button>' : '<button class="knopf voll" id="alle">Auswahl ändern</button>');
+    $("#alle", leiste).onclick = () => { if (nurFehler) { nurFehler = false; testFrage(sec); } else auswahlDialog(); };
+    return;
+  }
+  const wf = f.art === "wf";
+  blatt.innerHTML = `<h1 class="nur-vorlesen">Schnelltest</h1>
+    <p class="klein ort">${f.sec} ${esc(TITEL[f.sec])}${nurFehler ? "<span>nur Fehler</span>" : ""}</p>
+    ${wf ? `<p class="angabe">${satz(f.a.stem)}</p><p class="aussage">${satz(f.text)}</p>` : `<p class="aussage">${satz(f.m.q)}</p>`}
+    <div id="optionen"></div>
+    <div class="hilfe" id="hilfe"><button class="link" id="tipp">${f.tipp ? "Tipp" : "Nachschlagen"}</button></div>
+    <div id="korrektur" role="status"></div>`;
+  let mitTipp = false;
+  $("#tipp").onclick = () => {
+    mitTipp = true;
+    if (f.tipp) $("#hilfe").innerHTML = `<p class="tipp">${satz(f.tipp)}</p>`;
+    else nachschlagen(f.sec);
+  };
+  const fertig = (ergebnis, kopf) => {
+    merken(f.id, ergebnis, mitTipp);
+    speichern();
+    gesamt++; if (ergebnis === 1) richtige++;
+    testKopf(sec);
+    $("#hilfe").hidden = true;
+    $("#korrektur").innerHTML = `<p class="urteil ${ergebnis === 1 ? "gut" : ergebnis === 0 ? "schlecht" : ""}">${kopf}</p>
+      <div class="warum">${absaetze(f.warum)}</div>${fussHtml(f)}`;
+    fussAktiv(f);
+    unten('<button class="knopf voll" id="weiter">Weiter</button>');
+    const w = $("#weiter", leiste);
+    const seit = performance.now();
+    w.onclick = () => { if (performance.now() - seit > 300) testFrage(sec); }; // Doppeltipp soll die Begründung nicht überspringen
+    w.focus({ preventScroll: true });
+    // Reicht der Platz nicht, so weit scrollen, dass Aussage (bzw. Antworten) und Begründung zusammen sichtbar sind.
+    const zuTief = $("#korrektur").getBoundingClientRect().bottom - leiste.getBoundingClientRect().top + 16;
+    const hoechstens = (wf ? $(".aussage") : $("#optionen")).getBoundingClientRect().top - 12;
+    if (zuTief > 0) window.scrollBy({ top: Math.min(zuTief, hoechstens), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    tasten = { Enter: () => w.click() };
+  };
+  (wf ? wahrFalsch : multipleChoice)(f, fertig);
+}
+
+const wort = a => a ? "wahr" : "falsch";
+function urteil(antwort, loesung) {
+  if (antwort === 2) return `Die Aussage ist ${wort(loesung)}.`;
+  return antwort === loesung ? `✓ Richtig, die Aussage ist ${wort(loesung)}.` : `✗ Nein, die Aussage ist ${wort(loesung)}.`;
+}
+function wahrFalsch(f, fertig) {
+  unten(`<div class="antworten"><button class="knopf" data-a="1">Wahr</button><button class="knopf" data-a="0">Falsch</button><button class="knopf" data-a="2">Weiß nicht</button></div>`);
+  const antworten = a => fertig(a === 2 ? 2 : +(a === f.loesung), urteil(a, f.loesung));
+  $$("[data-a]", leiste).forEach(b => b.onclick = () => antworten(+b.dataset.a));
+  tasten = { 1: () => antworten(1), 0: () => antworten(0), 2: () => antworten(2) };
+}
+function multipleChoice(f, fertig) {
+  const m = f.m, folge = mischen(m.o.map((_, i) => i));
+  $("#optionen").innerHTML = `${m.multi ? '<p class="klein hilfe">Es können mehrere Antworten stimmen.</p>' : ""}
+    <div class="optionen">${folge.map(i => `<button class="knopf" data-o="${i}" aria-pressed="false"><span class="kasten"></span><span>${satz(m.o[i])}</span><span class="zeichen"></span></button>`).join("")}</div>`;
+  const knoepfe = $$("[data-o]");
+  const pruefen = (weissNicht) => {
+    const gewaehlte = knoepfe.filter(b => b.getAttribute("aria-pressed") === "true").map(b => +b.dataset.o);
+    const stimmt = gewaehlte.length === m.c.length && gewaehlte.every(i => m.c.includes(i));
+    knoepfe.forEach(b => {
+      const i = +b.dataset.o, gut = m.c.includes(i), gew = gewaehlte.includes(i);
+      b.disabled = true;
+      b.lastElementChild.textContent = gut ? "✓ richtig" : gew ? "✗ falsch" : "";
+      b.lastElementChild.classList.add(gut ? "gut" : "schlecht");
+    });
+    fertig(weissNicht ? 2 : +stimmt, weissNicht ? "Lösung" : stimmt ? "✓ Richtig." : "✗ Nicht richtig.");
+  };
+  if (m.multi) {
+    unten('<div class="antworten zwei"><button class="knopf voll" id="pruefen">Prüfen</button><button class="knopf" id="wn">Weiß nicht</button></div>');
+    $("#pruefen", leiste).onclick = () => { if (knoepfe.some(b => b.getAttribute("aria-pressed") === "true")) pruefen(false); };
+  } else unten('<button class="knopf" id="wn">Weiß nicht</button>');
+  $("#wn", leiste).onclick = () => { knoepfe.forEach(b => b.setAttribute("aria-pressed", "false")); pruefen(true); };
+  knoepfe.forEach(b => b.onclick = () => {
+    b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+    if (!m.multi) pruefen(false);
+  });
+  tasten = Object.fromEntries(knoepfe.map((b, i) => [i + 1, () => b.click()]));
+  if (m.multi) tasten.Enter = () => $("#pruefen", leiste).click();
+}
+
+// Quelle, Nachschlagen und Merkliste unter jeder Begründung
+function quelle(f) {
+  if (f.art === "mc" || !f.a.src.startsWith("Prüfung")) return "";
+  return f.a.src.replace(" · ", ", ") + (f.a.off === 0 ? ". Zu diesem Termin gibt es keine offizielle Lösung." : "");
+}
+const merkText = id => DB.flag[id] ? "Als unklar gemerkt ✓" : "Begründung unklar";
+function fussHtml(f) {
+  const q = quelle(f);
+  return `<div class="fuss"><button class="link" data-stoff="${f.sec}">${f.sec} nachschlagen</button>
+    <button class="link" data-merk="${f.id}" aria-pressed="${!!DB.flag[f.id]}">${merkText(f.id)}</button>${q ? `<p class="klein">${esc(q)}</p>` : ""}</div>`;
+}
+function fussAktiv() {
+  $$("[data-stoff]").forEach(b => b.onclick = () => nachschlagen(b.dataset.stoff));
+  $$("[data-merk]").forEach(b => b.onclick = () => {
+    const id = b.dataset.merk;
+    if (DB.flag[id]) delete DB.flag[id]; else DB.flag[id] = Date.now();
+    speichern();
+    b.textContent = merkText(id);
+    b.setAttribute("aria-pressed", String(!!DB.flag[id]));
+  });
+}
+
+function auswahlDialog() {
+  const secs = ABSCHNITTE.filter(behandelt);
+  const fehler = FRAGEN.filter(f => gewaehlt(f.sec) && istFehler(f)).length;
+  const kasten = (attr, an, text) => `<label class="kreuz"><input type="checkbox" ${attr} ${an ? "checked" : ""}><span>${text}</span></label>`;
+  dialogZeigen(`<h2 id="dialog-titel">Auswahl für den Schnelltest</h2>
+    <div class="liste-kreuze">
+      ${kasten('id="w-fehler"', nurFehler, `Nur Fehler wiederholen (${fehler} offen)`)}
+      ${kasten('id="w-mc"', DB.mc, "Auch Multiple Choice (kommt in der Prüfung nicht vor)")}
+      ${KAPITEL.filter(k => secs.some(s => kapitelVon(s) === k)).map(k => `<details><summary>${k} ${esc(CHAPTERS[k])} <span class="klein" data-zahl="${k}"></span></summary>
+        ${kasten(`data-kap="${k}"`, false, "Ganzes Kapitel")}
+        <div class="unter">${secs.filter(s => kapitelVon(s) === k).map(s => kasten(`data-sec="${s}"`, gewaehlt(s), `${s} ${esc(TITEL[s])}`)).join("")}</div></details>`).join("")}
+    </div>
+    <div class="dialog-knoepfe"><button class="knopf voll" id="los">Übernehmen</button></div>`, () => {
+    const felder = $$("[data-sec]", dialog);
+    const vonKapitel = k => felder.filter(x => kapitelVon(x.dataset.sec) === k);
+    const abgleichen = () => $$("[data-kap]", dialog).forEach(x => {
+      const alle = vonKapitel(x.dataset.kap), an = alle.filter(y => y.checked).length;
+      x.checked = an === alle.length;
+      $(`[data-zahl="${x.dataset.kap}"]`, dialog).textContent = `${an} von ${alle.length}`;
+    });
+    $$("[data-kap]", dialog).forEach(x => x.onchange = () => { vonKapitel(x.dataset.kap).forEach(y => y.checked = x.checked); abgleichen(); });
+    felder.forEach(x => x.onchange = abgleichen);
+    abgleichen();
+    $("#los", dialog).onclick = () => {
+      DB.off = felder.filter(x => !x.checked).map(x => x.dataset.sec);
+      DB.mc = $("#w-mc", dialog).checked;
+      nurFehler = $("#w-fehler", dialog).checked;
+      speichern();
+      dialog.close();
+      testFrage();
+    };
+  });
+}
+
+// ---------- Prüfungssimulation ----------
+function neuePruefung() {
+  const moeglich = AUFGABEN.filter(a => behandelt(a.sec) && a.s.every(x => !x.sec || behandelt(x.sec)));
+  const ids = mischen(moeglich).slice(0, 15).map(a => a.id);
+  DB.lauf = { t: Date.now(), ids, a: ids.map(() => [null, null, null]) };
+  speichern();
+}
+function seitePruefung() {
+  if (DB.lauf && DB.lauf.ids.some(id => !AUFGABE[id])) DB.lauf = null;
+  if (!DB.lauf) neuePruefung();
+  const lauf = DB.lauf;
+  blatt.innerHTML = `<h1>Prüfungssimulation</h1>
+    <p class="hilfe">Pro Aufgabe: 4 Punkte, wenn alle drei Antworten stimmen. 0 Punkte, sobald eine falsch ist. Sonst 1 Punkt.</p>
+    <ol class="bogen abschnitt">${lauf.ids.map((id, k) => {
+      const a = AUFGABE[id];
+      return `<li><h2>Aufgabe ${k + 1}</h2>${a.stem ? `<p class="angabe">${satz(a.stem)}</p>` : ""}<ol class="teile">${a.s.map((x, i) => `
+        <li><span class="nr">(${BUCHSTABEN[i]})</span><div>${satz(x.t)}</div>
+          <fieldset class="kreuze"><legend class="nur-vorlesen">Aufgabe ${k + 1}, Aussage ${BUCHSTABEN[i]}</legend>${[[1, "wahr"], [0, "falsch"], [2, "weiß nicht"]].map(([w, t]) =>
+            `<label class="kreuz"><input type="radio" name="a${k}-${i}" value="${w}" ${lauf.a[k][i] === w ? "checked" : ""}><span>${t}</span></label>`).join("")}</fieldset></li>`).join("")}</ol></li>`;
+    }).join("")}</ol>
+    <p><button class="link" id="abbruch">Simulation verwerfen</button></p>`;
+  unten('<div class="abgabe"><span class="klein" id="zaehler" role="status"></span><button class="knopf voll" id="abgeben">Abgeben</button></div>');
+  const offen = () => lauf.a.flat().filter(x => x === null).length;
+  const zaehlen = () => { $("#zaehler", leiste).textContent = `${lauf.ids.length * 3 - offen()} von ${lauf.ids.length * 3} beantwortet`; };
+  zaehlen();
+  blatt.onchange = e => {
+    const m = /^a(\d+)-(\d)$/.exec(e.target.name || "");
+    if (!m) return;
+    lauf.a[+m[1]][+m[2]] = +e.target.value;
+    speichern(); zaehlen();
+  };
+  $("#abbruch").onclick = () => frageStellen("Simulation verwerfen?", "Deine Antworten in dieser Prüfung gehen verloren.", "Verwerfen", "Weiter bearbeiten",
+    () => { DB.lauf = null; speichern(); location.hash = ""; });
+  $("#abgeben", leiste).onclick = () => {
+    const n = offen();
+    if (n) frageStellen("Schon abgeben?", `${n === 1 ? "Eine Aussage ist" : `${n} Aussagen sind`} noch offen und ${n === 1 ? "zählt" : "zählen"} als „weiß nicht“.`, "Abgeben", "Weiter bearbeiten", abgeben);
+    else abgeben();
+  };
+}
+const ergebnisse = (a, antworten) => a.s.map((x, i) => antworten[i] === 2 ? 2 : +(antworten[i] === x.a));
+const punkte = r => r.includes(0) ? 0 : r.every(x => x === 1) ? 4 : 1;
+function abgeben() {
+  const { ids, a } = DB.lauf;
+  const antworten = a.map(z => z.map(x => x === null ? 2 : x));
+  let p = 0;
+  ids.forEach((id, k) => {
+    const r = ergebnisse(AUFGABE[id], antworten[k]);
+    p += punkte(r);
+    r.forEach((x, i) => merken(`${id}-${BUCHSTABEN[i]}`, x, false));
+  });
+  const max = ids.length * 4, t = Date.now();
+  DB.exams.push({ t, p, max });
+  DB.letzte = { t, ids, a: antworten, p, max };
+  DB.lauf = null;
+  speichern();
+  location.replace("#ergebnis");
+}
+function seiteErgebnis() {
+  const e = DB.letzte;
+  if (!e || e.ids.some(id => !AUFGABE[id])) return seiteUebersicht();
+  const alle = e.ids.map((id, k) => ({ a: AUFGABE[id], antw: e.a[k], r: ergebnisse(AUFGABE[id], e.a[k]) }));
+  const falsch = alle.flatMap(x => x.r).filter(x => x === 0).length, leer = alle.flatMap(x => x.r).filter(x => x === 2).length;
+  const frueher = DB.exams.filter(x => x.t !== e.t).slice(-5).map(x => x.p);
+  blatt.innerHTML = `<h1>Ergebnis vom ${new Date(e.t).toLocaleDateString("de-AT", { day: "numeric", month: "long" })}</h1>
+    <p class="punkte">${e.p} von ${e.max} Punkten</p>
+    <p class="hilfe">${e.ids.length * 3 - falsch - leer} Aussagen richtig, ${falsch} falsch, ${leer} mit „weiß nicht“.${frueher.length ? ` Davor: ${frueher.join(", ")} Punkte.` : ""}</p>
+    <nav class="tabelle" aria-label="Punkte pro Aufgabe">${alle.map((x, k) => `<a href="#aufgabe-${k + 1}" data-k="${k}"><small>${k + 1}</small><span class="nur-vorlesen">: </span><b class="${punkte(x.r) === 4 ? "gut" : punkte(x.r) === 0 ? "schlecht" : ""}">${punkte(x.r)}</b></a>`).join("")}</nav>
+    <ol class="bogen abschnitt">${alle.map((x, k) => `<li id="aufgabe-${k + 1}" tabindex="-1"><div class="spalten"><h2>Aufgabe ${k + 1}</h2><span>${punkte(x.r)} ${punkte(x.r) === 1 ? "Punkt" : "Punkte"}</span></div>
+      ${x.a.stem ? `<p class="angabe">${satz(x.a.stem)}</p>` : ""}<ol class="teile">${x.a.s.map((s, i) => `
+        <li><span class="nr">(${BUCHSTABEN[i]})</span><div>${satz(s.t)}</div>
+          <p class="urteil ${x.r[i] === 1 ? "gut" : x.r[i] === 0 ? "schlecht" : ""}">${urteil(x.antw[i], s.a)}</p>
+          <details ${x.r[i] === 1 ? "" : "open"}><summary>Begründung</summary><div class="warum">${absaetze(s.w)}</div>${fussHtml(FRAGE[`${x.a.id}-${BUCHSTABEN[i]}`])}</details></li>`).join("")}</ol></li>`).join("")}</ol>`;
+  fussAktiv();
+  $$(".tabelle a").forEach(l => l.onclick = ev => { ev.preventDefault(); const z = $(`#aufgabe-${+l.dataset.k + 1}`); z.scrollIntoView(); z.focus({ preventScroll: true }); });
+  unten('<a class="knopf voll" href="#pruefung">Neue Prüfungssimulation</a>');
+}
+
+// ---------- Einstellungen ----------
+function seiteEinstellungen() {
+  const unklar = Object.keys(DB.flag).filter(id => FRAGE[id]);
+  blatt.innerHTML = `<h1>Einstellungen</h1>
+    <div class="feld"><label for="stoffstand"><b>Stoff bis einschließlich</b></label>
+      <select id="stoffstand">${SECTIONS.map(([s, t]) => `<option value="${s}" ${s === DB.stand ? "selected" : ""}>${s} ${esc(t)}</option>`).join("")}</select>
+      <p class="klein">Spätere Abschnitte werden nicht abgefragt.</p></div>
+    <div class="feld"><b>Unklare Begründungen</b>
+      ${unklar.length ? `<ul>${unklar.map(id => `<li>${satz(FRAGE[id].text || FRAGE[id].m.q)}</li>`).join("")}</ul>
+        <button class="knopf" id="kopieren">Liste kopieren</button><button class="knopf" id="leeren">Liste leeren</button>`
+      : '<p class="klein">Tippe unter einer Begründung auf „Begründung unklar“, dann erscheint sie hier und du kannst die Liste zum Verbessern weitergeben.</p>'}</div>
+    <div class="feld"><b>Fortschritt</b><button class="knopf" id="reset">Fortschritt löschen</button></div>
+    <div class="feld"><b>Über die Fragen</b>
+      <p class="klein">${AUFGABEN.length} Aufgaben mit je drei Aussagen und ${MC.length} Multiple-Choice-Fragen. Offizielle Lösungen gibt es für die Prüfungen vom 9.2.2021, 13.1.2023, 31.1.2023, 17.3.2023, 17.1.2025, 31.1.2025 und 7.3.2025. Bei den anderen Terminen und den neuen Aufgaben sind die Lösungen selbst hergeleitet.</p>
+      <p class="klein">Am Computer: 1 für wahr, 0 für falsch, 2 für weiß nicht, Enter für weiter.</p></div>`;
+  $("#stoffstand").onchange = e => { DB.stand = e.target.value; speichern(); };
+  if (unklar.length) {
+    $("#kopieren").onclick = async e => {
+      const text = unklar.map(id => `${id}: ${FRAGE[id].text || FRAGE[id].m.q}`).join("\n");
+      try { await navigator.clipboard.writeText(text); e.target.textContent = "Kopiert ✓"; } catch (err) { e.target.textContent = "Kopieren nicht möglich"; }
+    };
+    $("#leeren").onclick = () => { DB.flag = {}; speichern(); seiteEinstellungen(); };
+  }
+  $("#reset").onclick = () => frageStellen("Fortschritt löschen?", "Alle Antworten und Prüfungsergebnisse werden gelöscht. Das lässt sich nicht rückgängig machen.", "Löschen", "Behalten",
+    () => { Object.assign(DB, { prog: {}, exams: [], letzte: null, lauf: null }); speichern(); location.hash = ""; });
+}
 
 // ---------- Navigation ----------
-const view = document.getElementById("view");
-const titleEl = document.getElementById("title");
-const backBtn = document.getElementById("back");
-const topinfo = document.getElementById("topinfo");
-let current = "home";
-function show(name, args) {
-  current = name;
-  view.innerHTML = ""; topinfo.textContent = "";
-  backBtn.hidden = name === "home";
+const SEITEN = { "": seiteUebersicht, test: seiteTest, pruefung: seitePruefung, ergebnis: seiteErgebnis, stoff: seiteStoff, einstellungen: seiteEinstellungen };
+function anzeigen() {
+  const [name, arg] = location.hash.slice(1).split("/");
+  const seite = SEITEN[name] ? name : "";
+  if (dialog.open) dialog.close();
+  tasten = null;
+  blatt.onchange = null;
+  standEl.textContent = "";
+  zurueckEl.parentElement.hidden = seite === "";
+  unten("");
+  SEITEN[seite](arg);
   window.scrollTo(0, 0);
-  SCREENS[name](...args);
+  if (anzeigen.schonmal) blatt.focus({ preventScroll: true });
+  anzeigen.schonmal = true;
 }
-function go(name, ...args) {
-  show(name, args);
-  if (name !== "home") history.pushState({ s: name, a: args }, "");
-}
-backBtn.onclick = () => history.back();
-window.addEventListener("popstate", e => {
-  const st = e.state && SCREENS[e.state.s] ? e.state : { s: "home", a: [] };
-  // Prüfung nicht durch Vor/Zurück neu würfeln
-  show(st.s === "exam" ? "home" : st.s, st.a || []);
+addEventListener("hashchange", anzeigen);
+addEventListener("keydown", e => {
+  if (!tasten || dialog.open || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // der Knopf reagiert selbst
+  const f = tasten[e.key];
+  if (f) { e.preventDefault(); f(); }
 });
+anzeigen();
 
-// ---------- Auswahl (gewichtete Wiederholung) ----------
-let recent = [];
-function pick(pool) {
-  if (!pool.length) return null;
-  const cand = pool.length > 6 ? pool.filter(s => !recent.includes(s.id)) : pool;
-  let tot = 0;
-  const w = cand.map(s => {
-    const p = DB.prog[s.id];
-    let x = !p || !p.seen ? 3 : (p.box === 0 ? 8 : 4 / Math.pow(2, p.box));
-    tot += x; return x;
-  });
-  let r = Math.random() * tot;
-  for (let i = 0; i < cand.length; i++) { r -= w[i]; if (r <= 0) return cand[i]; }
-  return cand[cand.length - 1];
-}
-
-// Tipp-Button + Box in eine Karte einbauen
-function addHint(card, s, onUse) {
-  if (!s.hint) return;
-  const b = h(`<button class="hintbtn">💡 Tipp</button>`);
-  b.onclick = () => {
-    b.replaceWith(h(`<div class="hintbox"><b>Tipp</b>${fmt(s.hint)}</div>`));
-    onUse();
-  };
-  card.querySelector(".hintslot").append(b);
-}
-
-function feedback(c, res, hinted, head, body) {
-  const cls = res === 1 ? "ok" : res === 0 ? "bad" : "idk";
-  const note = res === 1 && hinted ? `<div class="small" style="margin-top:6px">Mit Tipp gelöst – zählt als richtig, gilt aber erst ohne Tipp als „sicher“.</div>` : "";
-  c.append(h(`<div class="fb ${cls}"><b>${head}</b>${body}${note}</div>`));
-}
-
-// Theorie-Box zum Abschnitt (aufklappbar)
-function theoryHTML(sec) {
-  const t = TH[sec] || {};
-  const terms = CARDS.filter(k => k.sec === sec);
-  const block = (k, title) => (t[k] && t[k].length) ? `<h4>${title}</h4>` + t[k].map(x =>
-    `<div class="th ${k}"><b>${fmt(x[0])}</b>${fmt(x[1])}</div>`).join("") : "";
-  const tb = terms.length ? `<h4>Begriffe</h4>` + terms.map(k => `<div class="th"><b>${fmt(k.term)}</b>${cardBack(k)}</div>`).join("") : "";
-  return `<div class="thsec">${tb}${block("s", "Sätze")}${block("g", "Gegenbeispiele")}` +
-    ((t.f && t.f.length) ? `<h4>Typische Fallen</h4>` + t.f.map(x => `<div class="th f">⚠ ${fmt(x)}</div>`).join("") : "") + `</div>`;
-}
-// Unter dem Feedback: Theorie aufklappen + „Erklärung zu knapp“ markieren
-function extras(c, s) {
-  const e = h(`<div class="extras"></div>`);
-  if (TH[s.sec] || GL[s.sec]) e.append(h(`<details class="thbox"><summary>📖 Theorie zu ${s.sec} ${esc(SEC_TITLE[s.sec])}</summary>${theoryHTML(s.sec)}</details>`));
-  const f = h(`<button class="linkbtn">⚑ Erklärung zu knapp</button>`);
-  const upd = () => { f.classList.toggle("on", !!DB.flag[s.id]); f.textContent = DB.flag[s.id] ? "⚑ markiert – wird ausführlicher erklärt" : "⚑ Erklärung zu knapp"; };
-  f.onclick = () => { if (DB.flag[s.id]) delete DB.flag[s.id]; else DB.flag[s.id] = Date.now(); save(); upd(); };
-  upd(); e.append(f);
-  c.append(e);
-}
-
-// ---------- Screens ----------
-const SCREENS = {
-  home() {
-    titleEl.textContent = "LinAG Trainer";
-    const act = activeItems();
-    const allUnl = ITEMS.filter(s => unlocked(s.sec));
-    const arch = ITEMS.length - allUnl.length;
-    const sure = act.filter(s => (DB.prog[s.id]?.box || 0) >= 2).length;
-    const mist = act.filter(isMistake).length;
-    const nTasks = activeTasks().length;
-    const nMc = activeItems("mc").length;
-    const pct = act.length ? Math.round(100 * sure / act.length) : 0;
-    view.append(h(`<div class="card">
-      <div class="small muted">Stoff bis Abschnitt ${esc(DB.stand)} · ${esc(SEC_TITLE[DB.stand])}</div>
-      <div class="stat-big">${pct}%</div>
-      <div class="small muted">${sure} von ${act.length} aktiven Fragen sicher (2× in Folge ohne Tipp richtig)</div>
-      <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
-      <div class="small muted" style="margin-top:8px">${arch} Fragen archiviert (Stoff noch nicht behandelt)</div>
-    </div>`));
-    const m = h(`<div class="menu"></div>`);
-    const add = (label, sub, fn, primary, dis) => {
-      const b = h(`<button class="btn ${primary ? "primary" : ""}">${label}<span class="sub">${sub}</span></button>`);
-      b.disabled = !!dis; b.onclick = fn; m.append(b);
-    };
-    add("Schnelltraining", "Wahr/Falsch und Multiple Choice gemischt", () => go("train", "all"), true, !act.length);
-    add("Begründung wählen", "Wahr/Falsch + die richtige Begründung – entlarvt Raten", () => go("train", "why"), false, !activeItems("tf").length);
-    add("Nur Wahr/Falsch", "Einzelne Aussagen wie in der Prüfung", () => go("train", "tf"), false, !activeItems("tf").length);
-    add(`Multiple Choice (${nMc})`, "Eine oder mehrere richtige Antworten", () => go("train", "mc"), false, !nMc);
-    add(`Fehler wiederholen (${mist})`, "Falsch oder mit „weiß nicht“ beantwortete Fragen", () => go("train", "mist"), false, !mist);
-    add("Prüfungssimulation", `Bis zu 15 Aufgaben à 3 Teilfragen · Punkte 4/1/0 · ${nTasks} Aufgaben verfügbar`, () => go("exam"), false, !nTasks);
-    add("Theorie & Begriffe", `Begriffe als Lernkarten · Sätze · Gegenbeispiele`, () => go("theory"));
-    add("Themen wählen", `${SEC_ORDER.filter(selected).length} Abschnitte aktiv`, () => go("topics"));
-    add("Statistik", "Trefferquote pro Abschnitt", () => go("stats"));
-    add("Einstellungen", "Stoffstand, Fortschritt zurücksetzen", () => go("settings"));
-    view.append(m);
-  },
-
-  train(mode) {
-    const secMode = mode.startsWith("sec:") ? mode.slice(4) : null;
-    titleEl.textContent = secMode ? `Üben: ${secMode} ${SEC_TITLE[secMode]}`
-      : { mist: "Fehler wiederholen", mc: "Multiple Choice", tf: "Wahr/Falsch", why: "Begründung wählen" }[mode] || "Schnelltraining";
-    let n = 0, right = 0;
-    const pool = () => secMode ? ITEMS.filter(x => x.sec === secMode)
-      : mode === "mist" ? activeItems().filter(isMistake)
-      : mode === "mc" ? activeItems("mc") : (mode === "tf" || mode === "why") ? activeItems("tf") : mixed();
-    // gemischt: ca. jede 3. Frage Multiple Choice
-    const mixed = () => { const mc = activeItems("mc"), tf = activeItems("tf");
-      return mc.length && (Math.random() < 0.35 || !tf.length) ? mc : tf; };
-    const next = () => {
-      const s = pick(pool());
-      view.innerHTML = "";
-      topinfo.textContent = n ? `${right}/${n}` : "";
-      if (!s) {
-        view.append(h(`<div class="card empty"><div class="stat-big">🎉</div><p>${mode === "mist" ? "Keine offenen Fehler mehr!" : "Keine Fragen in den gewählten Themen."}</p></div>`));
-        const b = h(`<button class="btn primary">Zur Übersicht</button>`); b.onclick = () => history.back(); view.append(b);
-        return;
-      }
-      recent = [s.id, ...recent].slice(0, 6);
-      const done = (res) => { n++; if (res === 1) right++; topinfo.textContent = `${right}/${n}`; save(); };
-      (s.kind === "mc" ? renderMC : mode === "why" ? renderWhy : renderTF)(s, done, next);
-    };
-    next();
-  },
-
-  exam() {
-    titleEl.textContent = "Prüfungssimulation";
-    const tasks = shuffle(activeTasks().slice()).slice(0, 15);
-    const answers = tasks.map(() => [null, null, null]);
-    tasks.forEach((t, k) => {
-      const c = h(`<div class="card"><div><b>Aufgabe ${k + 1}</b> ${secChip(t.sec)}</div><div class="stem">${fmt(t.stem)}</div></div>`);
-      t.s.forEach((it, i) => {
-        const p = h(`<div class="part"><span class="lbl">(${LETTERS[i]})</span>${fmt(it[0])}
-          <div class="tri"><button class="t" data-a="1">Wahr</button><button class="f" data-a="0">Falsch</button><button class="i" data-a="2">Weiß nicht</button></div></div>`);
-        p.querySelectorAll(".tri button").forEach(b => b.onclick = () => {
-          answers[k][i] = +b.dataset.a;
-          p.querySelectorAll(".tri button").forEach(x => x.classList.toggle("on", x === b));
-          upd();
-        });
-        c.append(p);
-      });
-      view.append(c);
-    });
-    const done = h(`<button class="btn primary">Abgeben</button>`);
-    const upd = () => { const k = answers.flat().filter(x => x !== null).length; topinfo.textContent = `${k}/${tasks.length * 3}`; };
-    upd();
-    done.onclick = () => {
-      const open = answers.flat().filter(x => x === null).length;
-      if (open && !confirm(`${open} Teilfragen unbeantwortet – sie zählen als „weiß nicht“. Abgeben?`)) return;
-      SCREENS.examResult(tasks, answers.map(r => r.map(x => x === null ? 2 : x)));
-    };
-    view.append(done);
-  },
-
-  examResult(tasks, answers) {
-    view.innerHTML = ""; window.scrollTo(0, 0);
-    let total = 0;
-    const cards = tasks.map((t, k) => {
-      const res = t.s.map((it, i) => answers[k][i] === 2 ? 2 : (answers[k][i] === it[1] ? 1 : 0));
-      const pts = res.includes(0) ? 0 : res.every(r => r === 1) ? 4 : 1;
-      total += pts;
-      t.s.forEach((it, i) => record(ITEM_BY_ID[t.id + "-" + LETTERS[i]], res[i], false));
-      const c = h(`<div class="card"><div><span class="pts">${pts} P.</span><b>Aufgabe ${k + 1}</b></div>
-        <div>${srcChip(t)}</div><div class="stem">${fmt(t.stem)}</div></div>`);
-      t.s.forEach((it, i) => {
-        const r = res[i], cls = r === 1 ? "ok" : r === 0 ? "bad" : "idk";
-        const mark = r === 1 ? "✓ richtig" : r === 0 ? "✗ falsch" : "– weiß nicht";
-        c.append(h(`<div class="part"><span class="lbl">(${LETTERS[i]})</span>${fmt(it[0])}
-          <div class="small" style="margin-top:6px"><span class="res ${cls}">${mark}</span> · Lösung: <b>${ansWord(it[1])}</b></div>
-          <div class="small muted">${fmt(it[2])}</div>${xplHTML(t.id + "-" + LETTERS[i])}</div>`));
-      });
-      return c;
-    });
-    const max = tasks.length * 4;
-    DB.exams.push({ t: Date.now(), p: total, max }); save();
-    topinfo.textContent = `${total}/${max}`;
-    view.append(h(`<div class="card"><div class="small muted">Ergebnis</div><div class="stat-big">${total} / ${max} Punkte</div>
-      <div class="small muted">${Math.round(100 * total / max)}% · 4 P. = alle drei richtig, 1 P. = nichts falsch aber unvollständig, 0 P. = mind. eine falsch</div></div>`));
-    cards.forEach(c => view.append(c));
-    const b = h(`<button class="btn primary">Neue Simulation</button>`); b.onclick = () => go("exam"); view.append(b);
-  },
-
-  topics() {
-    titleEl.textContent = "Themen wählen";
-    const box = h(`<div></div>`);
-    const draw = () => {
-      box.innerHTML = "";
-      const tools = h(`<div class="row" style="margin-bottom:14px"><button class="btn" style="width:auto">Alle</button><button class="btn" style="width:auto">Keine</button></div>`);
-      const [all, none] = tools.querySelectorAll("button");
-      all.onclick = () => { DB.off = []; save(); draw(); };
-      none.onclick = () => { DB.off = SEC_ORDER.slice(); save(); draw(); };
-      box.append(tools);
-      for (const ch of Object.keys(CHAPTERS)) {
-        const secs = SEC_ORDER.filter(s => s.split(".")[0] === ch);
-        const c = h(`<div class="card chap"><h3>Kapitel ${ch} · ${esc(CHAPTERS[ch])}</h3><div class="secs"></div></div>`);
-        const wrap = c.querySelector(".secs");
-        for (const s of secs) {
-          const cnt = ITEMS.filter(x => x.sec === s).length;
-          const lock = !unlocked(s);
-          const b = h(`<button class="sec ${lock ? "locked" : selected(s) ? "on" : ""}">${lock ? "🔒 " : ""}${s} ${esc(SEC_TITLE[s])}<small>${cnt} Fragen${lock ? " · archiviert" : ""}</small></button>`);
-          if (!lock) b.onclick = () => {
-            DB.off = DB.off.includes(s) ? DB.off.filter(x => x !== s) : [...DB.off, s];
-            save(); draw();
-          };
-          wrap.append(b);
-        }
-        box.append(c);
-      }
-      topinfo.textContent = `${activeItems().length} aktiv`;
-    };
-    draw();
-    view.append(box);
-  },
-
-  stats() {
-    titleEl.textContent = "Statistik";
-    const rows = SEC_ORDER.filter(unlocked).map(sec => {
-      const ss = ITEMS.filter(s => s.sec === sec);
-      if (!ss.length) return "";
-      let ok = 0, bad = 0, sure = 0;
-      ss.forEach(s => { const p = DB.prog[s.id]; if (p) { ok += p.ok; bad += p.bad; if (p.box >= 2) sure++; } });
-      const q = ok + bad ? Math.round(100 * ok / (ok + bad)) : null;
-      return `<tr><td>${sec} ${esc(SEC_TITLE[sec])}<div class="bar" style="margin-top:4px"><i style="width:${Math.round(100 * sure / ss.length)}%"></i></div></td>
-        <td class="n">${sure}/${ss.length} sicher<br><span class="muted">${q === null ? "–" : q + "% richtig"}</span></td></tr>`;
-    }).join("");
-    let ok = 0, bad = 0;
-    Object.values(DB.prog).forEach(p => { ok += p.ok; bad += p.bad; });
-    const ex = DB.exams.slice(-5).reverse().map(e => `<tr><td>${new Date(e.t).toLocaleDateString("de-AT")}</td><td class="n">${e.p}/${e.max}</td></tr>`).join("");
-    view.append(h(`<div class="card"><div class="small muted">Insgesamt beantwortet</div><div class="stat-big">${ok + bad}</div>
-      <div class="small muted">${ok + bad ? Math.round(100 * ok / (ok + bad)) : 0}% richtig</div></div>`));
-    if (ex) view.append(h(`<div class="card"><b>Letzte Simulationen</b><table class="stbl">${ex}</table></div>`));
-    view.append(h(`<div class="card"><b>Freigeschaltete Abschnitte</b><table class="stbl">${rows}</table></div>`));
-  },
-
-  theory() {
-    titleEl.textContent = "Theorie & Begriffe";
-    const act = CARDS.filter(x => selected(x.sec));
-    const sure = act.filter(x => (DB.prog[x.id]?.box || 0) >= 2).length;
-    const top = h(`<div class="menu" style="margin-bottom:14px"></div>`);
-    const b1 = h(`<button class="btn primary">Begriffe lernen<span class="sub">${sure} von ${act.length} Begriffen sicher · aus den aktiven Themen</span></button>`);
-    b1.disabled = !act.length; b1.onclick = () => go("cards", "active");
-    top.append(b1); view.append(top);
-    view.append(h(`<p class="small muted">Abschnitt antippen für die Zusammenfassung. 🔒 = noch nicht in der Vorlesung, aber schon lesbar.</p>`));
-    for (const ch of Object.keys(CHAPTERS)) {
-      const secs = SEC_ORDER.filter(x => x.split(".")[0] === ch && (TH[x] || GL[x]));
-      if (!secs.length) continue;
-      const c = h(`<div class="card chap"><h3>Kapitel ${ch} · ${esc(CHAPTERS[ch])}</h3><div class="secs"></div></div>`);
-      for (const x of secs) {
-        const n = CARDS.filter(k => k.sec === x).length;
-        const b = h(`<button class="sec">${unlocked(x) ? "" : "🔒 "}${x} ${esc(SEC_TITLE[x])}<small>${n} Begriffe</small></button>`);
-        b.onclick = () => go("theorySec", x);
-        c.querySelector(".secs").append(b);
-      }
-      view.append(c);
-    }
-  },
-
-  theorySec(sec) {
-    titleEl.textContent = `${sec} ${SEC_TITLE[sec]}`;
-    view.append(h(`<div class="card">${theoryHTML(sec)}</div>`));
-    const m = h(`<div class="menu"></div>`);
-    const nq = ITEMS.filter(x => x.sec === sec).length;
-    const b1 = h(`<button class="btn primary">Fragen zu ${sec} üben<span class="sub">${nq} Fragen (Wahr/Falsch + Multiple Choice)</span></button>`);
-    b1.disabled = !nq; b1.onclick = () => go("train", "sec:" + sec);
-    const b2 = h(`<button class="btn">Begriffe zu ${sec} lernen</button>`);
-    b2.onclick = () => go("cards", "sec:" + sec);
-    m.append(b1, b2); view.append(m);
-  },
-
-  cards(mode) {
-    const secMode = mode.startsWith("sec:") ? mode.slice(4) : null;
-    titleEl.textContent = secMode ? `Begriffe ${secMode}` : "Begriffe lernen";
-    const pool = () => secMode ? CARDS.filter(x => x.sec === secMode) : CARDS.filter(x => selected(x.sec));
-    let n = 0, right = 0;
-    const next = () => {
-      const k = pick(pool());
-      view.innerHTML = "";
-      if (!k) { view.append(h(`<div class="card empty"><p>Keine Karten in den gewählten Themen.</p></div>`)); return; }
-      recent = [k.id, ...recent].slice(0, 6);
-      const c = h(`<div class="card flash">
-        <div>${secChip(k.sec)}</div>
-        <div class="kind" style="margin-top:6px">Was bedeutet …?</div>
-        <div class="front">${fmt(k.term)}</div>
-        <div class="small muted">Erklär es dir in eigenen Worten (am besten mit Beispiel), dann aufdecken.</div>
-        <div class="answers"><button class="ans idk reveal">Aufdecken</button></div></div>`);
-      view.append(c);
-      c.querySelector(".reveal").onclick = () => {
-        c.querySelector(".answers").remove();
-        c.append(h(`<div class="back">${cardBack(k)}</div>`));
-        const a = h(`<div class="answers"><button class="ans t">Gewusst ✓</button><button class="ans f">Nicht gewusst ✗</button></div>`);
-        const rate = res => { record(k, res, false); n++; if (res === 1) right++; topinfo.textContent = `${right}/${n}`; save(); next(); };
-        a.querySelector(".t").onclick = () => rate(1);
-        a.querySelector(".f").onclick = () => rate(0);
-        c.append(a);
-        a.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      };
-    };
-    next();
-  },
-
-  settings() {
-    titleEl.textContent = "Einstellungen";
-    const opts = SEC_ORDER.map(s => `<option value="${s}" ${s === DB.stand ? "selected" : ""}>bis ${s} ${esc(SEC_TITLE[s])}</option>`).join("");
-    const c = h(`<div class="card"><b>Stoffstand</b>
-      <p class="small muted">Alles nach diesem Abschnitt ist archiviert und wird nicht abgefragt. Voreinstellung: ${esc(STAND_DEFAULT)} (${esc(STAND_HINWEIS)}).</p>
-      <select>${opts}</select></div>`);
-    c.querySelector("select").onchange = e => { DB.stand = e.target.value; save(); };
-    view.append(c);
-    const nMc = ITEMS.filter(x => x.kind === "mc").length;
-    const info = h(`<div class="card small"><b>Über die Fragen</b>
-      <p class="muted">${TASKS.length} Wahr/Falsch-Aufgaben (${TASKS.length * 3} Aussagen) und ${nMc} Multiple-Choice-Fragen. Altprüfungen mit offiziellem Schlüssel: 17.1., 31.1., 7.3.2025; 13.1., 31.1., 17.3.2023; 9.2.2021. Bei 25.2.2021 und den Terminen 2019 sind die Lösungen selbst ermittelt (markiert mit „Lösung inoffiziell“). Neue Fragen sind mit „Neu“ gekennzeichnet.</p>
-      <p class="muted">Wie in der Prüfung: <b>Wahr</b> heißt, die Aussage folgt für <b>alle</b> Objekte aus der Annahme.</p>
-      <p class="muted">💡 Tipps: In der Prüfungssimulation gibt es keine Tipps. Mit Tipp gelöste Fragen zählen als richtig, werden aber erst ohne Tipp „sicher“.</p></div>`);
-    view.append(info);
-    const fl = Object.keys(DB.flag || {}).filter(id => ITEM_BY_ID[id]);
-    const fc = h(`<div class="card small"><b>Markierte Erklärungen (${fl.length})</b>
-      <p class="muted">Fragen, bei denen du „⚑ Erklärung zu knapp“ gedrückt hast. Liste kopieren und an Claude schicken – dann kommen ausführliche Erklärungen ins nächste Update.</p></div>`);
-    if (fl.length) {
-      const cp = h(`<button class="btn">Liste kopieren</button>`);
-      cp.onclick = async () => {
-        const txt = fl.map(id => { const x = ITEM_BY_ID[id]; return `${id}: ${x.kind === "mc" ? x.mc.q : x.text}`; }).join("\n");
-        try { await navigator.clipboard.writeText(txt); cp.textContent = "Kopiert ✓"; } catch (e) { prompt("Kopieren:", txt); }
-      };
-      const cl = h(`<button class="btn" style="margin-top:8px">Markierungen löschen</button>`);
-      cl.onclick = () => { if (confirm("Alle Markierungen löschen?")) { DB.flag = {}; save(); go("settings"); } };
-      fc.append(cp, cl);
-    }
-    view.append(fc);
-    const r = h(`<button class="btn">Fortschritt zurücksetzen</button>`);
-    r.onclick = () => { if (confirm("Gesamten Lernfortschritt und Statistik löschen?")) { DB.prog = {}; DB.exams = []; save(); go("home"); } };
-    view.append(r);
-  },
-};
-
-// ---------- Einzelfrage: Wahr/Falsch ----------
-function renderTF(s, done, next) {
-  const t = s.task;
-  let hinted = false;
-  const c = h(`<div class="card">
-    <div>${secChip(s.sec)}${srcChip(t)}</div>
-    <div class="stem">${fmt(t.stem)}</div>
-    <div class="stmt">(${LETTERS[s.i]}) ${fmt(s.text)}</div>
-    <div class="hintslot"></div>
-    <div class="answers">
-      <button class="ans t" data-a="1">Wahr</button>
-      <button class="ans f" data-a="0">Falsch</button>
-      <button class="ans idk" data-a="2">Weiß nicht</button>
-    </div></div>`);
-  view.append(c);
-  addHint(c, s, () => { hinted = true; });
-  c.querySelectorAll(".ans").forEach(b => b.onclick = () => {
-    const a = +b.dataset.a;
-    const res = a === 2 ? 2 : (a === s.ans ? 1 : 0);
-    record(s, res, hinted); done(res);
-    c.querySelector(".answers").remove();
-    c.querySelector(".hintbtn")?.remove();
-    const head = (res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.") + ` Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`;
-    feedback(c, res, hinted, head, fmt(s.expl) + xplHTML(s.id));
-    extras(c, s);
-    nextBtn(c, next);
-  });
-}
-
-// ---------- Einzelfrage: Multiple Choice ----------
-function renderMC(s, done, next) {
-  const m = s.mc;
-  const multi = m.c.length > 1;
-  let hinted = false;
-  const order = shuffle(m.o.map((_, i) => i));
-  const chosen = new Set();
-  const c = h(`<div class="card">
-    <div>${secChip(s.sec)}<span class="chip">Neu · Multiple Choice</span></div>
-    <div class="stmt" style="margin-top:6px">${fmt(m.q)}</div>
-    <div class="small muted">${multi ? "Mehrere Antworten richtig – alle richtigen wählen, dann prüfen." : "Genau eine Antwort ist richtig."}</div>
-    <div class="hintslot"></div>
-    <div class="opts"></div></div>`);
-  const optsEl = c.querySelector(".opts");
-  const btns = order.map(i => {
-    const b = h(`<button class="opt">${fmt(m.o[i])}</button>`);
-    b.dataset.i = i; optsEl.append(b); return b;
-  });
-  view.append(c);
-  addHint(c, s, () => { hinted = true; });
-  const finish = (idk) => {
-    const correct = new Set(m.c);
-    const ok = !idk && chosen.size === correct.size && [...chosen].every(i => correct.has(i));
-    const res = idk ? 2 : ok ? 1 : 0;
-    record(s, res, hinted); done(res);
-    btns.forEach(b => {
-      const i = +b.dataset.i; b.disabled = true;
-      if (correct.has(i)) b.classList.add("right");
-      else if (chosen.has(i)) b.classList.add("wrong");
-    });
-    c.querySelector(".mcctl")?.remove();
-    c.querySelector(".hintbtn")?.remove();
-    const sol = m.c.map(i => fmt(m.o[i])).join(" · ");
-    const head = res === 1 ? "Richtig!" : res === 0 ? "Leider falsch." : "Weiß nicht.";
-    feedback(c, res, hinted, head, `<div>Lösung: ${sol}</div><div style="margin-top:4px">${fmt(m.e)}</div>${xplHTML(s.id)}`);
-    extras(c, s);
-    nextBtn(c, next);
-  };
-  btns.forEach(b => b.onclick = () => {
-    const i = +b.dataset.i;
-    if (!multi) { chosen.add(i); finish(false); return; }
-    chosen.has(i) ? chosen.delete(i) : chosen.add(i);
-    b.classList.toggle("sel", chosen.has(i));
-  });
-  const ctl = h(`<div class="mcctl answers">${multi ? `<button class="ans t chk">Prüfen</button>` : ""}<button class="ans idk">Weiß nicht</button></div>`);
-  ctl.querySelectorAll(".ans").forEach(x => x.style.gridColumn = "1 / -1");
-  ctl.querySelector(".idk").onclick = () => finish(true);
-  if (multi) ctl.querySelector(".chk").onclick = () => { if (chosen.size) finish(false); };
-  c.append(ctl);
-}
-
-// ---------- Begründung wählen: erst Wahr/Falsch, dann die passende Begründung ----------
-function renderWhy(s, done, next) {
-  const reasons = reasonsFor(s);
-  if (!reasons) return renderTF(s, done, next);
-  const t = s.task;
-  let hinted = false;
-  const c = h(`<div class="card">
-    <div>${secChip(s.sec)}${srcChip(t)}</div>
-    <div class="stem">${fmt(t.stem)}</div>
-    <div class="stmt">(${LETTERS[s.i]}) ${fmt(s.text)}</div>
-    <div class="hintslot"></div>
-    <div class="answers">
-      <button class="ans t" data-a="1">Wahr</button>
-      <button class="ans f" data-a="0">Falsch</button>
-      <button class="ans idk" data-a="2">Weiß nicht</button>
-    </div></div>`);
-  view.append(c);
-  addHint(c, s, () => { hinted = true; });
-  const finish = (a, why) => {
-    const ansOk = a === s.ans, whyOk = why === s.expl;
-    const res = a === 2 ? 2 : (ansOk && whyOk ? 1 : 0);
-    record(s, res, hinted); done(res);
-    c.querySelector(".hintbtn")?.remove();
-    const head = a === 2 ? "Weiß nicht." : ansOk && whyOk ? "Richtig – mit Begründung!"
-      : ansOk ? "Antwort stimmt, Begründung nicht – das war wohl geraten." : "Leider falsch.";
-    feedback(c, res, hinted, `${head} Die Aussage ist ${ansWord(s.ans).toLowerCase()}.`, `<div>Begründung: ${fmt(s.expl)}</div>${xplHTML(s.id)}`);
-    extras(c, s);
-    nextBtn(c, next);
-  };
-  c.querySelectorAll(".ans").forEach(b => b.onclick = () => {
-    const a = +b.dataset.a;
-    c.querySelector(".answers").remove();
-    if (a === 2) return finish(2, null);
-    c.append(h(`<div class="small muted" style="margin-top:12px">Deine Antwort: <b>${ansWord(a)}</b></div>`));
-    const opts = shuffle([s.expl, ...reasons]);
-    const w = h(`<div class="why"><div class="lbl2">Warum? Welche Begründung passt zu <i>dieser</i> Aussage?</div><div class="opts"></div></div>`);
-    const btns = opts.map(o => { const ob = h(`<button class="opt">${fmt(o)}</button>`); w.querySelector(".opts").append(ob); return [ob, o]; });
-    btns.forEach(([ob, o]) => ob.onclick = () => {
-      btns.forEach(([x, xo]) => { x.disabled = true; if (xo === s.expl) x.classList.add("right"); else if (x === ob) x.classList.add("wrong"); });
-      finish(a, o);
-    });
-    c.append(w);
-    w.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  });
-}
-
-function nextBtn(c, next) {
-  const nb = h(`<button class="btn primary next">Weiter</button>`); nb.onclick = next; c.append(nb);
-  nb.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-history.replaceState({ s: "home" }, "");
-go("home");
-
-const hadController = !!navigator.serviceWorker?.controller;
-if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
-  // Neue Version aktiv → einmal neu laden, damit neue Fragen sofort da sind
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (reloaded || !hadController) return; reloaded = true; location.reload();
-  });
-}
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js");

@@ -28,7 +28,7 @@ window.SECTIONS = [
   ["3.2", "Lineare Abbildungen"],
   ["3.3", "Matrix einer linearen Abbildung"],
   ["3.4", "Matrizenrechnung"],
-  ["3.5", "Reguläre Matrizen, GLₙ"],
+  ["3.5", "Reguläre Matrizen"],
   ["3.6", "Kern, Bild, Rang, Defekt"],
   ["4.2", "Linearformen & Dualraum"],
   ["4.3", "Duale Basis & Koordinatenformen"],

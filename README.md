@@ -1,8 +1,42 @@
-# LinAG Trainer
+# LinAG 1
 
-Wahr/Falsch-Training (PWA) für die Prüfung *Lineare Algebra und Geometrie 1*.
+Lern-App (PWA) für die Prüfung *Lineare Algebra und Geometrie 1*: https://leonhard-geroe.github.io/linag-trainer/
 
-- Fragen aus Altprüfungen + neue Fragen im Prüfungsstil, mit Erklärungen
-- Schnelltraining, Fehler wiederholen, Prüfungssimulation (Punkte 4/1/0), Themenfilter, Statistik
-- Stoffstand in `data/sections.js` (`STAND_DEFAULT`); spätere Abschnitte sind archiviert
-- Offline-fähig, am Handy über Chrome → „Zum Startbildschirm hinzufügen“ installierbar
+- **Schnelltest:** eine Aussage nach der anderen, sofort mit Begründung. Falsch Beantwortetes kommt öfter wieder. Unter „Auswahl“ lassen sich Abschnitte, nur Fehler und Multiple Choice einstellen.
+- **Prüfungssimulation:** 15 Aufgaben mit je drei Aussagen, Punkte 4/1/0. Eine angefangene Prüfung bleibt gespeichert.
+- **Stoff:** Begriffe, Sätze und typische Irrtümer zu jedem Abschnitt, dazu der eigene Fortschritt.
+
+Läuft ohne Build-Schritt und offline. Am Handy im Browser „Zum Startbildschirm hinzufügen“ wählen.
+
+## Daten
+
+`data/sections.js` enthält die Abschnitte und den Stoffstand (`STAND_DEFAULT`). Spätere Abschnitte werden nicht abgefragt.
+
+`data/kap*.js` enthält die Aufgaben:
+
+```js
+AUFGABEN.push({
+  "id": "p250117-7", "src": "Prüfung 17.1.2025 · Frage 7", "sec": "2.5",
+  "off": 0,              // nur wenn es keine offizielle Lösung gibt
+  "stem": "Sei $V$ ein Vektorraum …",
+  "s": [                 // genau drei Aussagen
+    { "t": "Aussage", "a": 1, "w": "Begründung", "h": "Tipp", "sec": "2.6" }
+  ]
+});
+MC.push({ "id": "…", "sec": "…", "q": "Frage", "o": ["…"], "c": [0, 2], "multi": 1, "h": "Tipp", "w": "Begründung" });
+```
+
+`a` ist 1 für wahr und 0 für falsch. `h` und das `sec` einer einzelnen Aussage sind optional. `c` sind die richtigen Optionen, gezählt ab 0.
+
+`data/stoff.js` enthält das Nachschlagen: `b` Begriffe, `s` Sätze, `f` falsche Aussagen mit Gegenbeispiel.
+
+Formeln stehen als LaTeX zwischen `$…$`; eigene Kürzel wie `\R`, `\Rang` oder `\m{1&0\\0&1}` stehen in `app.js` unter `MAKROS`. In Begründungen trennt `\n` die Absätze. Zeilen, die mit `Gegenbeispiel:`, `Merke:` oder `Achtung:` beginnen, bekommen ein fettes Stichwort.
+
+**IDs nie ändern:** An ihnen hängt der gespeicherte Fortschritt (`localStorage`, Schlüssel `linag.v1`).
+
+Nach jeder Änderung an Dateien in `sw.js` die Cache-Version erhöhen und neue Dateien in `FILES` eintragen.
+
+## Fremde Bestandteile
+
+- [KaTeX](https://katex.org) 0.19.1 (MIT), Lizenz in `katex/LICENSE`
+- New Computer Modern (GUST Font License), siehe `fonts/LIZENZ.txt`

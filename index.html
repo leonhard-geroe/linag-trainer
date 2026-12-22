@@ -3,42 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LinAG Trainer</title>
-<meta name="description" content="Wahr/Falsch-Training für die Prüfung Lineare Algebra und Geometrie 1">
-<meta name="theme-color" content="#1f2a5a">
+<title>LinAG 1</title>
+<meta name="description" content="Schnelltest und Prüfungssimulation für Lineare Algebra und Geometrie 1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17181b" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="preload" href="fonts/stix-text-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/text-regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="katex/fonts/KaTeX_Math-Italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="katex/katex.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <button id="back" class="iconbtn" aria-label="Zurück" hidden>‹</button>
-  <h1 id="title">LinAG Trainer</h1>
-  <span id="topinfo" class="topinfo"></span>
+<header class="kopf">
+  <a id="zurueck" class="zurueck" href="#">← Übersicht</a>
+  <span id="stand" class="stand"></span>
 </header>
-<main id="view"></main>
+<main id="blatt" tabindex="-1"></main>
+<footer id="leiste" class="leiste" hidden></footer>
+<dialog id="dialog" aria-labelledby="dialog-titel"></dialog>
+<noscript>Diese App braucht JavaScript.</noscript>
+<script src="katex/katex.min.js"></script>
 <script src="data/sections.js"></script>
-<script src="data/q_exam1.js"></script>
-<script src="data/q_exam2.js"></script>
-<script src="data/q_exam3.js"></script>
-<script src="data/q_new.js"></script>
-<script src="data/q_new2.js"></script>
-<script src="data/mc.js"></script>
-<script src="data/mc2.js"></script>
-<script src="data/hints.js"></script>
-<script src="data/theory.js"></script>
-<script src="data/glossary.js"></script>
-<script src="data/xpl1.js"></script>
-<script src="data/xpl2.js"></script>
-<script src="data/xpl3.js"></script>
-<script src="data/xpl4.js"></script>
-<script src="data/xpl5.js"></script>
-<script src="data/xpl6.js"></script>
-<script src="data/xpl7.js"></script>
-<script src="data/xpl_mc1.js"></script>
-<script src="data/xpl_mc2.js"></script>
+<script>const AUFGABEN = [], MC = [];</script>
+<script src="data/kap1.js"></script>
+<script src="data/kap2.js"></script>
+<script src="data/kap3.js"></script>
+<script src="data/kap4.js"></script>
+<script src="data/kap5.js"></script>
+<script src="data/kap7.js"></script>
+<script src="data/stoff.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

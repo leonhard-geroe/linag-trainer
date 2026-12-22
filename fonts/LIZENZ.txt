@@ -1,0 +1,4 @@
+text-*.woff2 und sans-*.woff2 sind auf lateinische Zeichen gekürzte Fassungen der
+New Computer Modern Fonts 8.1.1 (NewCM10 Book, Bold; NewCMSans10 Book, Bold).
+(C) 2019-2026 Antonis Tsolomitis, veröffentlicht unter der GUST Font License:
+http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt
