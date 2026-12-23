@@ -1,5 +1,6 @@
-// Netzwerk zuerst (damit neue Fragen sofort ankommen), offline aus dem Cache.
-const CACHE = "linag-v9";
+// Netzwerk zuerst (damit neue Fragen sofort ankommen). Offline, bei Serverfehlern und wenn das Netz
+// länger als 3 Sekunden braucht, kommt die gespeicherte Datei.
+const CACHE = "linag-v10";
 const FILES = [
   "./",
   "index.html",
@@ -39,13 +40,23 @@ self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("linag-") && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+let langsamBis = 0; // Hat das Netz einmal zu lange gebraucht, kommen die übrigen Dateien gleich aus dem Cache.
+async function holen(anfrage) {
+  const cache = await caches.open(CACHE);
+  const gespeichert = await cache.match(anfrage, { ignoreSearch: true });
+  const netz = fetch(anfrage, { cache: "no-cache" }).then(r => {
+    if (r.ok) cache.put(anfrage, r.clone());
+    return r;
+  });
+  if (!gespeichert) return netz;
+  const brauchbar = netz.then(r => r.ok ? r : gespeichert).catch(() => gespeichert);
+  if (Date.now() < langsamBis) return gespeichert;
+  let uhr;
+  const warten = new Promise(fertig => {
+    uhr = setTimeout(() => { langsamBis = Date.now() + 30000; fertig(gespeichert); }, 3000);
+  });
+  return Promise.race([brauchbar.finally(() => clearTimeout(uhr)), warten]);
+}
 self.addEventListener("fetch", e => {
-  if (e.request.method !== "GET") return;
-  e.respondWith(
-    fetch(e.request, { cache: "no-cache" }).then(r => {
-      const copy = r.clone();
-      caches.open(CACHE).then(c => c.put(e.request, copy));
-      return r;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }))
-  );
+  if (e.request.method === "GET") e.respondWith(holen(e.request));
 });

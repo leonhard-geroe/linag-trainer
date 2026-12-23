@@ -73,7 +73,7 @@ const STOFF={
   ["Reihenfolge","$(g\\circ f)^{-1}=f^{-1}\\circ g^{-1}$."]
  ],
  f:[
-  ["Ist $g\\circ f$ bijektiv, dann sind $f$ und $g$ bijektiv.","$f:\\{1\\}\\to\\{1,2\\}$ mit $f(1)=1$ und $g$ konstant 1. $g\\circ f$ ist die Identität, aber $f$ ist nicht surjektiv und $g$ nicht injektiv."]
+  ["Ist $g\\circ f$ bijektiv, dann sind $f$ und $g$ bijektiv.","$f\\colon\\{1\\}\\to\\{1,2\\}$ mit $f(1)=1$ und $g$ konstant 1. $g\\circ f$ ist die Identität, aber $f$ ist nicht surjektiv und $g$ nicht injektiv."]
  ]},
 "1.6":{
  b:[
@@ -305,7 +305,7 @@ const STOFF={
  s:[
   ["Rechnen mit Koordinaten","Matrix mal Koordinaten von $v$ ergibt die Koordinaten von $f(v)$."],
   ["Verkettung","Die Matrix von $g\\circ f$ ist das Produkt der Matrizen, erst die von $g$, dann die von $f$."],
-  ["Dimension","Der Raum der linearen Abbildungen $V\\to W$ hat Dimension $\\dim V\\cdot\\dim W$."]
+  ["Dimension","Der Raum der linearen Abbildungen $V\\to W$ hat Dimension $\\dim V\\cdot\\dim W$, wenn beide Räume endlichdimensional sind."]
  ],
  f:[
   ["Die Bilder der Basisvektoren stehen in den Zeilen.","Sie stehen in den Spalten."],

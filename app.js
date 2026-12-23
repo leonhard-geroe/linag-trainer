@@ -19,6 +19,18 @@ for (const m of MC) FRAGEN.push({ art: "mc", id: m.id, sec: m.sec, m, warum: m.w
 const FRAGE = Object.fromEntries(FRAGEN.map(f => [f.id, f]));
 const AUFGABE = Object.fromEntries(AUFGABEN.map(a => [a.id, a]));
 
+// Prüfungsaufgaben wiederholen sich. "fam" verbindet ähnliche Aufgaben, "auch" nennt weitere Termine mit fast gleicher Aufgabe.
+const terminVon = a => (/^Prüfung (\S+)/.exec(a.src) || [])[1];
+const alsZahl = t => t.split(".").reverse().reduce((z, x) => z * 100 + +x, 0);
+function weitereTermine(a) {
+  const verwandt = a.fam ? AUFGABEN.filter(b => b.fam === a.fam) : [a];
+  const alle = new Set(verwandt.flatMap(b => [terminVon(b), ...(b.auch || [])]));
+  alle.delete(terminVon(a));
+  return [...alle].filter(Boolean).sort((x, y) => alsZahl(x) - alsZahl(y));
+}
+// Wie wichtig eine Aufgabe für die Prüfung ist: selbst geschriebene 1, Prüfungsaufgaben 2, mit jeder Wiederholung mehr.
+const GEWICHT = Object.fromEntries(AUFGABEN.map(a => [a.id, terminVon(a) ? 2 + Math.min(weitereTermine(a).length, 3) : 1]));
+
 // ---------- Speicher ----------
 const SCHLUESSEL = "linag.v1";
 const DB = { prog: {}, stand: STAND_DEFAULT, off: [], exams: [], flag: {}, mc: true };
@@ -45,13 +57,14 @@ function merken(id, ergebnis, mitTipp) {
   else { p.bad++; p.box = 0; }
 }
 
-// Falsch Beantwortetes kommt am häufigsten, Neues oft, Sicheres selten.
+// Falsch Beantwortetes kommt am häufigsten, Neues oft, Sicheres selten. Was in Prüfungen oft vorkam, wird bevorzugt.
 let zuletzt = [];
 function naechsteFrage(vorrat) {
   const kandidaten = vorrat.length > 6 ? vorrat.filter(f => !zuletzt.includes(f.id)) : vorrat;
   const gewichte = kandidaten.map(f => {
     const p = DB.prog[f.id];
-    return !p || !p.seen ? 3 : p.box === 0 ? 8 : 4 / 2 ** p.box;
+    const bedarf = !p || !p.seen ? 3 : p.box === 0 ? 8 : 4 / 2 ** p.box;
+    return bedarf * (f.art === "mc" ? .6 : .8 + .2 * GEWICHT[f.a.id]);
   });
   let r = Math.random() * gewichte.reduce((a, b) => a + b, 0);
   const i = gewichte.findIndex(g => (r -= g) <= 0);
@@ -60,6 +73,18 @@ function naechsteFrage(vorrat) {
   return f;
 }
 
+// Zieht n verschiedene Aufgaben, wichtige eher, und nie zwei aus derselben Familie.
+function ziehen(liste, n, gewicht) {
+  const reihenfolge = liste.map(a => [Math.random() ** (1 / gewicht(a)), a]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+  const familien = new Set(), gezogen = [], rest = [];
+  for (const a of reihenfolge) {
+    if (gezogen.length === n) break;
+    if (a.fam && familien.has(a.fam)) { rest.push(a); continue; }
+    familien.add(a.fam);
+    gezogen.push(a);
+  }
+  return [...gezogen, ...rest].slice(0, n);
+}
 function mischen(liste) {
   const a = liste.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -215,13 +240,15 @@ function testFrage(sec) {
     <p class="klein ort">${f.sec} ${esc(TITEL[f.sec])}${nurFehler ? "<span>nur Fehler</span>" : ""}</p>
     ${wf ? `<p class="angabe">${satz(f.a.stem)}</p><p class="aussage">${satz(f.text)}</p>` : `<p class="aussage">${satz(f.m.q)}</p>`}
     <div id="optionen"></div>
-    <div class="hilfe" id="hilfe"><button class="link" id="tipp">${f.tipp ? "Tipp" : "Nachschlagen"}</button></div>
+    <div class="hilfe" id="hilfe"><button class="link" id="tipp">Tipp</button></div>
     <div id="korrektur" role="status"></div>`;
   let mitTipp = false;
   $("#tipp").onclick = () => {
     mitTipp = true;
-    if (f.tipp) $("#hilfe").innerHTML = `<p class="tipp">${satz(f.tipp)}</p>`;
-    else nachschlagen(f.sec);
+    $("#hilfe").innerHTML = `<p class="tipp" tabindex="-1">${satz(f.tipp)}</p><button class="link" id="nach">${f.sec} nachschlagen</button>`;
+    $("#nach").onclick = () => nachschlagen(f.sec);
+    $(".tipp").focus({ preventScroll: true });
+    hinscrollen($("#hilfe"), $("#hilfe"));
   };
   const fertig = (ergebnis, kopf) => {
     merken(f.id, ergebnis, mitTipp);
@@ -237,13 +264,17 @@ function testFrage(sec) {
     const seit = performance.now();
     w.onclick = () => { if (performance.now() - seit > 300) testFrage(sec); }; // Doppeltipp soll die Begründung nicht überspringen
     w.focus({ preventScroll: true });
-    // Reicht der Platz nicht, so weit scrollen, dass Aussage (bzw. Antworten) und Begründung zusammen sichtbar sind.
-    const zuTief = $("#korrektur").getBoundingClientRect().bottom - leiste.getBoundingClientRect().top + 16;
-    const hoechstens = (wf ? $(".aussage") : $("#optionen")).getBoundingClientRect().top - 12;
-    if (zuTief > 0) window.scrollBy({ top: Math.min(zuTief, hoechstens), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    hinscrollen($("#korrektur"), wf ? $(".aussage") : $("#optionen"));
     tasten = { Enter: () => w.click() };
   };
   (wf ? wahrFalsch : multipleChoice)(f, fertig);
+}
+
+// Verdeckt die untere Leiste das Ende von „bis“, so weit scrollen, dass „von“ gerade noch ganz zu sehen ist.
+function hinscrollen(bis, von) {
+  const zuTief = bis.getBoundingClientRect().bottom - leiste.getBoundingClientRect().top + 16;
+  const hoechstens = von.getBoundingClientRect().top - 12;
+  if (zuTief > 0) window.scrollBy({ top: Math.min(zuTief, hoechstens), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 const wort = a => a ? "wahr" : "falsch";
@@ -289,11 +320,14 @@ function multipleChoice(f, fertig) {
 // Quelle, Nachschlagen und Merkliste unter jeder Begründung
 function quelle(f) {
   if (f.art === "mc" || !f.a.src.startsWith("Prüfung")) return "";
-  return f.a.src.replace(" · ", ", ") + (f.a.off === 0 ? ". Zu diesem Termin gibt es keine offizielle Lösung." : "");
+  const auch = weitereTermine(f.a);
+  return f.a.src.replace(" · ", ", ") + "." +
+    (auch.length ? ` Ähnlich auch am ${new Intl.ListFormat("de").format(auch)}.` : "") +
+    (f.a.off === 0 ? " Zu diesem Termin gibt es keine offizielle Lösung." : "");
 }
 const merkText = id => DB.flag[id] ? "Als unklar gemerkt ✓" : "Begründung unklar";
-function fussHtml(f) {
-  const q = quelle(f);
+function fussHtml(f, mitQuelle = true) {
+  const q = mitQuelle && quelle(f);
   return `<div class="fuss"><button class="link" data-stoff="${f.sec}">${f.sec} nachschlagen</button>
     <button class="link" data-merk="${f.id}" aria-pressed="${!!DB.flag[f.id]}">${merkText(f.id)}</button>${q ? `<p class="klein">${esc(q)}</p>` : ""}</div>`;
 }
@@ -345,7 +379,8 @@ function auswahlDialog() {
 // ---------- Prüfungssimulation ----------
 function neuePruefung() {
   const moeglich = AUFGABEN.filter(a => behandelt(a.sec) && a.s.every(x => !x.sec || behandelt(x.sec)));
-  const ids = mischen(moeglich).slice(0, 15).map(a => a.id);
+  const vorige = DB.letzte ? DB.letzte.ids : [];
+  const ids = mischen(ziehen(moeglich, 15, a => GEWICHT[a.id] * (vorige.includes(a.id) ? .1 : 1))).map(a => a.id);
   DB.lauf = { t: Date.now(), ids, a: ids.map(() => [null, null, null]) };
   speichern();
 }
@@ -413,7 +448,8 @@ function seiteErgebnis() {
       ${x.a.stem ? `<p class="angabe">${satz(x.a.stem)}</p>` : ""}<ol class="teile">${x.a.s.map((s, i) => `
         <li><span class="nr">(${BUCHSTABEN[i]})</span><div>${satz(s.t)}</div>
           <p class="urteil ${x.r[i] === 1 ? "gut" : x.r[i] === 0 ? "schlecht" : ""}">${urteil(x.antw[i], s.a)}</p>
-          <details ${x.r[i] === 1 ? "" : "open"}><summary>Begründung</summary><div class="warum">${absaetze(s.w)}</div>${fussHtml(FRAGE[`${x.a.id}-${BUCHSTABEN[i]}`])}</details></li>`).join("")}</ol></li>`).join("")}</ol>`;
+          <details ${x.r[i] === 1 ? "" : "open"}><summary>Begründung</summary><div class="warum">${absaetze(s.w)}</div>${fussHtml(FRAGE[`${x.a.id}-${BUCHSTABEN[i]}`], false)}</details></li>`).join("")}</ol>
+      <p class="klein herkunft">${esc(quelle({ a: x.a }))}</p></li>`).join("")}</ol>`;
   fussAktiv();
   $$(".tabelle a").forEach(l => l.onclick = ev => { ev.preventDefault(); const z = $(`#aufgabe-${+l.dataset.k + 1}`); z.scrollIntoView(); z.focus({ preventScroll: true }); });
   unten('<a class="knopf voll" href="#pruefung">Neue Prüfungssimulation</a>');
@@ -433,6 +469,7 @@ function seiteEinstellungen() {
     <div class="feld"><b>Fortschritt</b><button class="knopf" id="reset">Fortschritt löschen</button></div>
     <div class="feld"><b>Über die Fragen</b>
       <p class="klein">${AUFGABEN.length} Aufgaben mit je drei Aussagen und ${MC.length} Multiple-Choice-Fragen. Offizielle Lösungen gibt es für die Prüfungen vom 9.2.2021, 13.1.2023, 31.1.2023, 17.3.2023, 17.1.2025, 31.1.2025 und 7.3.2025. Bei den anderen Terminen und den neuen Aufgaben sind die Lösungen selbst hergeleitet.</p>
+      <p class="klein">Prüfungsaufgaben kommen oft in ähnlicher Form wieder. Solche Aufgaben werden bevorzugt, und unter der Begründung stehen die anderen Termine.</p>
       <p class="klein">Am Computer: 1 für wahr, 0 für falsch, 2 für weiß nicht, Enter für weiter.</p></div>`;
   $("#stoffstand").onchange = e => { DB.stand = e.target.value; speichern(); };
   if (unklar.length) {
