@@ -164,9 +164,9 @@ AUFGABEN.push(
 {"id":"n1.12-2","src":"Neu · Primkörper","sec":"1.12",
  "stem":"Sei $K$ ein Körper.",
  "s":[
-  {"t":"Hat $K$ Charakteristik 0, so enthält $K$ einen zu $\\Q$ isomorphen Unterkörper.","a":1,"w":"Bei Charakteristik 0 ist $n\\cdot1\\ne0$ für alle $n\\ge1$, also invertierbar. Deshalb kann man den Bruch $\\frac mn$ auf $(m\\cdot1)(n\\cdot1)^{-1}\\in K$ abbilden. Das ist ein injektiver Körperhomomorphismus $\\Q\\to K$, und sein Bild ist eine Kopie von $\\Q$ in $K$.","h":"Welche Elemente erhält man aus der 1 durch Addieren und Dividieren?"},
+  {"t":"Hat $K$ Charakteristik 0, so enthält $K$ einen zu $\\Q$ isomorphen Unterkörper.","a":1,"w":"Charakteristik 0 heißt $n\\cdot1\\ne0$ für alle $n\\ge1$. Also ist $n\\cdot1$ in $K$ invertierbar, und man kann $\\varphi(\\frac mn)=(m\\cdot1)(n\\cdot1)^{-1}$ setzen.\nWohldefiniert: Aus $\\frac mn=\\frac ab$ folgt $mb=an$, also $(m\\cdot1)(b\\cdot1)=(a\\cdot1)(n\\cdot1)$ und damit $\\varphi(\\frac mn)=\\varphi(\\frac ab)$. Summen und Produkte bleiben erhalten, weil man in $K$ mit Brüchen genauso rechnet.\nInjektiv: Aus $\\varphi(\\frac mn)=0$ folgt $m\\cdot1=0$, also $m=0$. Das Bild von $\\varphi$ ist daher eine Kopie von $\\Q$ in $K$.","h":"Welche Elemente erhält man aus der 1 durch Addieren und Dividieren?"},
   {"t":"Ist $K$ endlich mit $q$ Elementen, so gilt $q\\cdot 1=0$.","a":1,"w":"$(K,+)$ ist eine Gruppe mit $q$ Elementen. Nach dem Satz von Lagrange teilt die Ordnung jedes Elements die Gruppenordnung $q$. Für das Element $1$ heißt das: $q$-mal addiert ergibt es 0.","h":"Betrachte die additive Gruppe $(K,+)$ und den Satz von Lagrange."},
-  {"t":"Es gibt einen Körper mit genau 6 Elementen.","a":0,"w":"Ein endlicher Körper hat eine Primzahl $p$ als Charakteristik und ist ein Vektorraum über $\\Z_p$. Hat er Dimension $n$, dann hat er $p^n$ Elemente. $6=2\\cdot3$ ist aber keine Primzahlpotenz.","h":"Welche Anzahlen von Elementen sind bei endlichen Körpern möglich?"}
+  {"t":"Es gibt einen Körper mit genau 6 Elementen.","a":0,"w":"Ein endlicher Körper $K$ hat eine Primzahl $p$ als Charakteristik. Die Elemente $0,1,\\dots,(p-1)\\cdot1$ bilden darin eine Kopie von $\\Z_p$. Damit ist $K$ ein Vektorraum über $\\Z_p$.\nWeil $K$ endlich ist, gibt es eine endliche Basis $b_1,\\dots,b_n$. Jedes Element ist eindeutig $\\lambda_1b_1+\\dots+\\lambda_nb_n$ mit $\\lambda_i\\in\\Z_p$. Für jedes $\\lambda_i$ gibt es $p$ Möglichkeiten, also hat $K$ genau $p^n$ Elemente.\n$6=2\\cdot3$ ist aber keine Primzahlpotenz.","h":"Welche Anzahlen von Elementen sind bei endlichen Körpern möglich?"}
  ]},
 {"id":"n1.13-1","src":"Neu · Permutationen","sec":"1.13",
  "stem":"Sei $n\\ge 2$ und $S_n$ die symmetrische Gruppe.",
@@ -236,7 +236,7 @@ AUFGABEN.push(
  "s":[
   {"t":"Für jedes $n\\ge1$ ist $A_1\\cap A_2\\cap\\dots\\cap A_n\\ne\\emptyset$.","a":1,"w":"Die Mengen werden immer kleiner: $A_1\\supseteq A_2\\supseteq A_3\\supseteq\\dots$ Deshalb ist der Durchschnitt der ersten $n$ Mengen gleich $A_n$. Darin liegt zum Beispiel $\\frac1{2n}$.","h":"Vergleiche $A_1$ und $A_2$. Welche Menge ist größer?"},
   {"t":"$\\bigcap_{n\\ge1}A_n\\ne\\emptyset$.","a":0,"w":"Ein $x$ im Durchschnitt müsste positiv sein und für jedes $n$ kleiner als $\\frac1n$. Zu jedem $x>0$ gibt es aber ein $n$ mit $\\frac1n<x$. Also ist der Durchschnitt leer.\nMerke: Auch wenn alle endlichen Durchschnitte nicht leer sind, kann der unendliche Durchschnitt leer sein.","h":"Kann eine feste Zahl $x>0$ in allen $A_n$ liegen?"},
-  {"t":"$\\bigcup_{n\\ge1}A_n=A_1$.","a":1,"w":"Alle $A_n$ sind in $A_1$ enthalten. Also bringt die Vereinigung nichts Neues dazu.","h":"Liegt in einem $A_n$ etwas, das nicht in $A_1$ liegt?"}
+  {"t":"$\\bigcup_{n\\ge1}A_n=A_1$.","a":1,"w":"Jedes $A_n$ liegt in $A_1$, denn aus $0<x<\\frac1n$ folgt $0<x<1$. Also liegt auch die Vereinigung in $A_1$.\nUmgekehrt ist $A_1$ selbst eine der vereinigten Mengen, liegt also in der Vereinigung. Daher sind beide gleich.","h":"Liegt in einem $A_n$ etwas, das nicht in $A_1$ liegt?"}
  ]},
 {"id":"n3-1.6-2","src":"Neu","sec":"1.6",
  "stem":"Sei $f\\colon M\\to N$ eine Abbildung und $(A_i)_{i\\in I}$ eine Familie von Teilmengen von $M$ mit $I\\ne\\emptyset$.",
@@ -264,7 +264,7 @@ AUFGABEN.push(
  "s":[
   {"t":"$\\varphi$ ist durch $\\varphi(1)$ eindeutig festgelegt.","a":1,"w":"Jede positive ganze Zahl ist $1+1+\\dots+1$, also ist $\\varphi(n)=\\varphi(1)^n$. Für negative Zahlen nimmt man das Inverse, und $\\varphi(0)$ ist das neutrale Element.","h":"Schreibe 3 als $1+1+1$."},
   {"t":"Ist $\\varphi$ injektiv, so ist $\\varphi$ surjektiv.","a":0,"w":"Gegenbeispiel: $G=(\\Z,+)$ und $\\varphi(n)=2n$. Das ist injektiv, aber die 1 wird nicht getroffen.\nMerke: Dieser Schluss geht nur bei endlichen Mengen gleicher Größe.","h":"Probiere $G=(\\Z,+)$."},
-  {"t":"Ist $\\varphi$ nicht injektiv, so ist das Bild von $\\varphi$ endlich.","a":1,"w":"Dann enthält der Kern eine Zahl $\\ne0$ und mit ihr auch eine Zahl $n>0$. Also ist $\\varphi(k+n)=\\varphi(k)$ für jedes $k$. Die Werte wiederholen sich nach $n$ Schritten, und es gibt höchstens $n$ verschiedene.","h":"Was bedeutet $\\varphi(n)=e$ für $\\varphi(n+1),\\varphi(n+2),\\dots$?"}
+  {"t":"Ist $\\varphi$ nicht injektiv, so ist das Bild von $\\varphi$ endlich.","a":1,"w":"Nicht injektiv heißt: Es gibt $a>b$ mit $\\varphi(a)=\\varphi(b)$. Für $n=a-b>0$ ist dann $\\varphi(n)=\\varphi(a)\\cdot\\varphi(b)^{-1}=e$, das neutrale Element von $G$.\nAlso ist $\\varphi(k+n)=\\varphi(k)\\cdot\\varphi(n)=\\varphi(k)$ für jedes $k$. Die Werte wiederholen sich nach $n$ Schritten, und das Bild hat höchstens $n$ Elemente.","h":"Was bedeutet $\\varphi(n)=e$ für $\\varphi(n+1),\\varphi(n+2),\\dots$?"}
  ]},
 {"id":"n3-1.11-2","src":"Neu","sec":"1.11",
  "stem":"",
@@ -276,7 +276,7 @@ AUFGABEN.push(
 {"id":"n3-1.12-1","src":"Neu","sec":"1.12",
  "stem":"Sei $K$ ein Körper der Charakteristik $p$, wobei $p$ eine Primzahl ist.",
  "s":[
-  {"t":"Für alle $a,b\\in K$ gilt $(a+b)^p=a^p+b^p$.","a":1,"w":"Beim Ausmultiplizieren stehen vor den gemischten Summanden die Zahlen $\\binom pk$ mit $0<k<p$. Sie sind alle durch $p$ teilbar und deshalb in $K$ gleich 0.\nZum Beispiel ist für $p=2$: $(a+b)^2=a^2+2ab+b^2=a^2+b^2$.","h":"Rechne den Fall $p=2$ aus."},
+  {"t":"Für alle $a,b\\in K$ gilt $(a+b)^p=a^p+b^p$.","a":1,"w":"Beim Ausmultiplizieren stehen vor den gemischten Summanden die Zahlen $\\binom pk=\\frac{p!}{k!\\,(p-k)!}$ mit $0<k<p$. Im Zähler steckt der Faktor $p$. Im Nenner stehen nur Faktoren kleiner als $p$, und weil $p$ eine Primzahl ist, kürzt sich $p$ nicht weg. Alle diese Zahlen sind also durch $p$ teilbar und in $K$ gleich 0.\nZum Beispiel ist für $p=2$: $(a+b)^2=a^2+2ab+b^2=a^2+b^2$.","h":"Rechne den Fall $p=2$ aus."},
   {"t":"$K$ ist endlich.","a":0,"w":"Umgekehrt stimmt es: Jeder endliche Körper hat eine Primzahl als Charakteristik.\nGegenbeispiel: Der Körper aller Brüche von Polynomen mit Koeffizienten in $\\Z_p$ hat Charakteristik $p$, enthält aber die unendlich vielen Elemente $1,x,x^2,x^3,\\dots$","h":"Denk an Brüche von Polynomen mit Koeffizienten in $\\Z_p$."},
   {"t":"Für alle $a\\in K$ ist die Summe von $p$ Summanden $a+a+\\dots+a$ gleich 0.","a":1,"w":"Man kann $a$ herausheben: $a+\\dots+a=(1+\\dots+1)\\cdot a$. In der Klammer stehen $p$ Einsen, und die ergeben in Charakteristik $p$ genau 0.","h":"Hebe $a$ heraus."}
  ]}

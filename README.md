@@ -2,7 +2,7 @@
 
 Lern-App (PWA) für die Prüfung *Lineare Algebra und Geometrie 1*: https://leonhard-geroe.github.io/linag-trainer/
 
-- **Schnelltest:** eine Aussage nach der anderen, sofort mit Begründung. Falsch Beantwortetes kommt öfter wieder. Unter „Auswahl“ lassen sich Abschnitte, nur Fehler und Multiple Choice einstellen.
+- **Schnelltest:** eine Aussage nach der anderen, sofort mit Begründung. Mindestens jede dritte Frage wiederholt etwas, das zuletzt nicht gesessen ist, und richtig Beantwortetes kommt nach immer längeren Pausen wieder. Unter „Auswahl“ lassen sich Abschnitte, nur Fehler und Multiple Choice einstellen.
 - **Prüfungssimulation:** 15 Aufgaben mit je drei Aussagen, Punkte 4/1/0. Aufgaben, die in echten Prüfungen oft vorkamen, werden bevorzugt. Eine angefangene Prüfung bleibt gespeichert.
 - **Stoff:** Begriffe, Sätze und typische Irrtümer zu jedem Abschnitt, dazu der eigene Fortschritt.
 

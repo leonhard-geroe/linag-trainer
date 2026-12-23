@@ -1,6 +1,6 @@
 // Netzwerk zuerst (damit neue Fragen sofort ankommen). Offline, bei Serverfehlern und wenn das Netz
 // länger als 3 Sekunden braucht, kommt die gespeicherte Datei.
-const CACHE = "linag-v10";
+const CACHE = "linag-v11";
 const FILES = [
   "./",
   "index.html",

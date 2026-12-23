@@ -37,6 +37,8 @@ const DB = { prog: {}, stand: STAND_DEFAULT, off: [], exams: [], flag: {}, mc: t
 try { Object.assign(DB, JSON.parse(localStorage.getItem(SCHLUESSEL)) || {}); } catch (e) { /* leer oder unlesbar: neu beginnen */ }
 if (rang(DB.stand) < 0) DB.stand = STAND_DEFAULT;
 function speichern() { try { localStorage.setItem(SCHLUESSEL, JSON.stringify(DB)); } catch (e) { /* Speicher voll oder gesperrt */ } }
+// Ist die App zweimal offen (Browser und installiert), lädt die andere den neuen Stand, statt ihn später zu überschreiben.
+addEventListener("storage", e => { if (e.key === SCHLUESSEL) location.reload(); });
 // Kommt mit einem Update neuer Stoff dazu, rückt der eigene Stand mit (nur nach vorne).
 if (DB.lastDefault !== STAND_DEFAULT) {
   if (rang(STAND_DEFAULT) > rang(DB.stand)) DB.stand = STAND_DEFAULT;
@@ -48,6 +50,7 @@ const behandelt = sec => rang(sec) >= 0 && rang(sec) <= rang(DB.stand);
 const gewaehlt = sec => behandelt(sec) && !DB.off.includes(sec);
 const istSicher = f => (DB.prog[f.id]?.box || 0) >= 2;
 const istFehler = f => { const p = DB.prog[f.id]; return !!p && p.bad > 0 && p.box < 2; };
+const offeneFehler = () => FRAGEN.filter(f => gewaehlt(f.sec) && (DB.mc || f.art === "wf") && istFehler(f));
 
 // ergebnis: 1 richtig, 0 falsch, 2 weiß nicht. Mit Tipp gelöst zählt, macht aber noch nicht „sicher“.
 function merken(id, ergebnis, mitTipp) {
@@ -57,18 +60,26 @@ function merken(id, ergebnis, mitTipp) {
   else { p.bad++; p.box = 0; }
 }
 
-// Falsch Beantwortetes kommt am häufigsten, Neues oft, Sicheres selten. Was in Prüfungen oft vorkam, wird bevorzugt.
+// Mindestens jede dritte Frage wiederholt etwas, das zuletzt nicht gesessen ist. Richtig Beantwortetes kommt erst nach
+// einer Pause wieder, die mit jedem Mal länger wird. Was in Prüfungen oft vorkam, wird bevorzugt.
+const PAUSE = [0, 8, 24, 72, 168, 336]; // Stunden, je nach box
+const sitztNicht = f => { const p = DB.prog[f.id]; return !!p && p.seen > 0 && p.box === 0; };
+function bedarf(f) {
+  const p = DB.prog[f.id];
+  const erholt = p && p.box ? Math.min(1, Math.max(.02, (Date.now() - (p.t || 0)) / 36e5 / PAUSE[p.box])) : 1;
+  const grund = !p || !p.seen ? 3 : p.box === 0 ? 8 : 4 / 2 ** p.box * erholt;
+  return grund * (f.art === "mc" ? .6 : .8 + .2 * GEWICHT[f.a.id]);
+}
 let zuletzt = [];
 function naechsteFrage(vorrat) {
-  const kandidaten = vorrat.length > 6 ? vorrat.filter(f => !zuletzt.includes(f.id)) : vorrat;
-  const gewichte = kandidaten.map(f => {
-    const p = DB.prog[f.id];
-    const bedarf = !p || !p.seen ? 3 : p.box === 0 ? 8 : 4 / 2 ** p.box;
-    return bedarf * (f.art === "mc" ? .6 : .8 + .2 * GEWICHT[f.a.id]);
-  });
-  let r = Math.random() * gewichte.reduce((a, b) => a + b, 0);
-  const i = gewichte.findIndex(g => (r -= g) <= 0);
-  const f = kandidaten[i < 0 ? kandidaten.length - 1 : i];
+  const gesperrt = zuletzt.slice(0, Math.min(6, Math.floor(vorrat.length / 2))); // nie dieselbe Frage zweimal hintereinander
+  const kandidaten = vorrat.filter(f => !gesperrt.includes(f.id));
+  const summe = liste => liste.reduce((z, f) => z + bedarf(f), 0);
+  const fehler = kandidaten.filter(sitztNicht), rest = kandidaten.filter(f => !sitztNicht(f));
+  const anteil = !fehler.length ? 0 : !rest.length ? 1 : Math.max(1 / 3, summe(fehler) / summe(kandidaten));
+  const topf = Math.random() < anteil ? fehler : rest;
+  let r = Math.random() * summe(topf);
+  const f = topf.find(x => (r -= bedarf(x)) <= 0) || topf[topf.length - 1];
   if (f) zuletzt = [f.id, ...zuletzt].slice(0, 6);
   return f;
 }
@@ -138,7 +149,14 @@ let tasten = null; // Tastenkürzel der aktuellen Seite
 
 const $ = (sel, in_ = blatt) => in_.querySelector(sel);
 const $$ = (sel, in_ = blatt) => [...in_.querySelectorAll(sel)];
-function unten(html) { leiste.innerHTML = html; leiste.hidden = !html; }
+function unten(html) { leiste.innerHTML = html; leiste.hidden = !html; frisch(); }
+
+// Der zweite Tipp eines Doppeltipps soll nicht auslösen, was an derselben Stelle gerade erst erschienen ist.
+let frischSeit = 0;
+function frisch() { frischSeit = performance.now(); }
+addEventListener("click", e => {
+  if (performance.now() - frischSeit < 350 && (leiste.contains(e.target) || dialog.contains(e.target))) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 
 function dialogZeigen(html, bereit) {
   dialog.innerHTML = html;
@@ -146,18 +164,27 @@ function dialogZeigen(html, bereit) {
   if (bereit) bereit();
   dialog.showModal();
   dialog.scrollTop = 0;
+  frisch();
 }
-dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
+dialog.addEventListener("close", frisch);
+// Tipp neben den Dialog schließt ihn, ein Tipp auf seinen Rand nicht.
+dialog.addEventListener("click", e => {
+  const r = dialog.getBoundingClientRect();
+  if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dialog.close();
+});
 
-function frageStellen(titel, text, ja, nein, beiJa) {
+function frageStellen(titel, text, ja, nein, beiJa, beiNein) {
   dialogZeigen(`<h2 id="dialog-titel">${titel}</h2><p class="hilfe">${text}</p>
     <div class="dialog-knoepfe"><button class="knopf voll" id="ja">${ja}</button><button class="knopf" data-zu>${nein}</button></div>`,
-    () => { $("#ja", dialog).onclick = () => { dialog.close(); beiJa(); }; });
+    () => {
+      $("#ja", dialog).onclick = () => { dialog.close(); beiJa(); };
+      if (beiNein) $("[data-zu]", dialog).onclick = () => { dialog.close(); beiNein(); };
+    });
 }
 
 // ---------- Übersicht ----------
 function seiteUebersicht() {
-  const lauf = DB.lauf, letzte = DB.letzte;
+  const lauf = DB.lauf, letzte = DB.letzte, fehler = offeneFehler().length;
   const secsAlle = ABSCHNITTE.filter(behandelt), secsAn = secsAlle.filter(gewaehlt);
   const beantwortet = lauf ? lauf.a.flat().filter(x => x !== null).length : 0;
   const kapitel = KAPITEL.map(k => {
@@ -171,7 +198,8 @@ function seiteUebersicht() {
   blatt.innerHTML = `
     <h1>Lineare Algebra und Geometrie 1</h1>
     <ul class="wahl">
-      <li><a href="#test"><strong>Schnelltest</strong><span>Eine Aussage nach der anderen, sofort mit Begründung.${secsAn.length < secsAlle.length ? ` Ausgewählt: ${secsAn.length} von ${secsAlle.length} Abschnitten.` : ""}</span></a></li>
+      <li><a href="#test"><strong>Schnelltest</strong><span>Eine Aussage nach der anderen, sofort mit Begründung.${secsAn.length < secsAlle.length ? ` Ausgewählt: ${secsAn.length} von ${secsAlle.length} Abschnitten.` : ""}</span></a>
+        ${fehler ? `<div class="neben"><a class="link" href="#test/fehler">${fehler} Fehler wiederholen</a></div>` : ""}</li>
       <li><a href="#pruefung"><strong>${lauf ? "Prüfung fortsetzen" : "Prüfungssimulation"}</strong>
         <span>${lauf ? `${beantwortet} von ${lauf.ids.length * 3} Aussagen beantwortet.` : "15 Aufgaben mit je drei Aussagen, Punkte wie in der echten Prüfung."}</span></a>
         ${letzte ? `<div class="neben"><a class="link" href="#ergebnis">Letztes Ergebnis: ${letzte.p} von ${letzte.max} Punkten</a></div>` : ""}</li>
@@ -210,10 +238,11 @@ function nachschlagen(sec) {
 let nurFehler = false;
 let gesamt = 0, richtige = 0;
 
-function seiteTest(sec) {
+// arg: ein Abschnitt, "fehler" oder nichts
+function seiteTest(arg) {
   gesamt = richtige = 0;
-  if (sec) nurFehler = false;
-  testFrage(sec);
+  nurFehler = arg === "fehler";
+  testFrage(nurFehler ? undefined : arg);
 }
 function vorratFuer(sec) {
   return FRAGEN.filter(f => (sec ? f.sec === sec : gewaehlt(f.sec)) && (DB.mc || f.art === "wf") && (!nurFehler || istFehler(f)));
@@ -228,6 +257,7 @@ function testFrage(sec) {
   tasten = null;
   const f = naechsteFrage(vorratFuer(sec));
   window.scrollTo(0, 0);
+  if (anzeigen.schonmal) blatt.focus({ preventScroll: true }); // sonst verliert die Vorlesefunktion nach „Weiter“ die Stelle
   if (!f) {
     blatt.innerHTML = `<h1>${nurFehler ? "Keine offenen Fehler" : "Keine Fragen in dieser Auswahl"}</h1>
       <p class="hilfe">${nurFehler ? "Alles, was du einmal falsch hattest, sitzt inzwischen." : "Wähle mindestens einen Abschnitt aus."}</p>`;
@@ -261,8 +291,7 @@ function testFrage(sec) {
     fussAktiv(f);
     unten('<button class="knopf voll" id="weiter">Weiter</button>');
     const w = $("#weiter", leiste);
-    const seit = performance.now();
-    w.onclick = () => { if (performance.now() - seit > 300) testFrage(sec); }; // Doppeltipp soll die Begründung nicht überspringen
+    w.onclick = () => testFrage(sec);
     w.focus({ preventScroll: true });
     hinscrollen($("#korrektur"), wf ? $(".aussage") : $("#optionen"));
     tasten = { Enter: () => w.click() };
@@ -344,7 +373,7 @@ function fussAktiv() {
 
 function auswahlDialog() {
   const secs = ABSCHNITTE.filter(behandelt);
-  const fehler = FRAGEN.filter(f => gewaehlt(f.sec) && istFehler(f)).length;
+  const fehler = offeneFehler().length;
   const kasten = (attr, an, text) => `<label class="kreuz"><input type="checkbox" ${attr} ${an ? "checked" : ""}><span>${text}</span></label>`;
   dialogZeigen(`<h2 id="dialog-titel">Auswahl für den Schnelltest</h2>
     <div class="liste-kreuze">
@@ -389,7 +418,7 @@ function seitePruefung() {
   if (!DB.lauf) neuePruefung();
   const lauf = DB.lauf;
   blatt.innerHTML = `<h1>Prüfungssimulation</h1>
-    <p class="hilfe">Pro Aufgabe: 4 Punkte, wenn alle drei Antworten stimmen. 0 Punkte, sobald eine falsch ist. Sonst 1 Punkt.</p>
+    <p class="hilfe">Pro Aufgabe: 4 Punkte, wenn alle drei Antworten stimmen. 0 Punkte, sobald eine falsch ist. Sonst 1 Punkt. Raten lohnt sich also nur, wenn du die anderen beiden sicher weißt.</p>
     <ol class="bogen abschnitt">${lauf.ids.map((id, k) => {
       const a = AUFGABE[id];
       return `<li><h2>Aufgabe ${k + 1}</h2>${a.stem ? `<p class="angabe">${satz(a.stem)}</p>` : ""}<ol class="teile">${a.s.map((x, i) => `
@@ -409,12 +438,15 @@ function seitePruefung() {
     speichern(); zaehlen();
   };
   $("#abbruch").onclick = () => frageStellen("Simulation verwerfen?", "Deine Antworten in dieser Prüfung gehen verloren.", "Verwerfen", "Weiter bearbeiten",
-    () => { DB.lauf = null; speichern(); location.hash = ""; });
+    () => { DB.lauf = null; speichern(); location.replace("#"); }); // ersetzt den Verlaufseintrag, sonst startet „Zurück“ eine neue Prüfung
+  const ersteOffene = () => $$(".teile > li")[lauf.a.flat().indexOf(null)];
+  const zurOffenen = () => { const li = ersteOffene(); li.scrollIntoView({ block: "center" }); $("input", li).focus({ preventScroll: true }); };
   $("#abgeben", leiste).onclick = () => {
     const n = offen();
-    if (n) frageStellen("Schon abgeben?", `${n === 1 ? "Eine Aussage ist" : `${n} Aussagen sind`} noch offen und ${n === 1 ? "zählt" : "zählen"} als „weiß nicht“.`, "Abgeben", "Weiter bearbeiten", abgeben);
+    if (n) frageStellen("Schon abgeben?", `${n === 1 ? "Eine Aussage ist" : `${n} Aussagen sind`} noch offen und ${n === 1 ? "zählt" : "zählen"} als „weiß nicht“.`, "Abgeben", "Weiter bearbeiten", abgeben, zurOffenen);
     else abgeben();
   };
+  return offen() < lauf.ids.length * 3 && ersteOffene(); // beim Fortsetzen dorthin, wo noch etwas offen ist
 }
 const ergebnisse = (a, antworten) => a.s.map((x, i) => antworten[i] === 2 ? 2 : +(antworten[i] === x.a));
 const punkte = r => r.includes(0) ? 0 : r.every(x => x === 1) ? 4 : 1;
@@ -425,7 +457,7 @@ function abgeben() {
   ids.forEach((id, k) => {
     const r = ergebnisse(AUFGABE[id], antworten[k]);
     p += punkte(r);
-    r.forEach((x, i) => merken(`${id}-${BUCHSTABEN[i]}`, x, false));
+    r.forEach((x, i) => { if (a[k][i] !== null) merken(`${id}-${BUCHSTABEN[i]}`, x, false); }); // Übersprungenes ändert den Fortschritt nicht
   });
   const max = ids.length * 4, t = Date.now();
   DB.exams.push({ t, p, max });
@@ -494,8 +526,8 @@ function anzeigen() {
   standEl.textContent = "";
   zurueckEl.parentElement.hidden = seite === "";
   unten("");
-  SEITEN[seite](arg);
-  window.scrollTo(0, 0);
+  const ziel = SEITEN[seite](arg); // Eine Seite kann das Element zurückgeben, bei dem es weitergeht.
+  if (ziel) ziel.scrollIntoView({ block: "center" }); else window.scrollTo(0, 0);
   if (anzeigen.schonmal) blatt.focus({ preventScroll: true });
   anzeigen.schonmal = true;
 }
@@ -509,3 +541,5 @@ addEventListener("keydown", e => {
 anzeigen();
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js");
+// Installiert: Der Browser soll den Fortschritt nicht löschen, wenn der Speicher knapp wird.
+if (matchMedia("(display-mode: standalone)").matches && navigator.storage?.persist) navigator.storage.persist().catch(() => {});

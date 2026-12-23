@@ -89,7 +89,7 @@ a.link { display: inline-flex; align-items: center; }
 /* Übersicht */
 .wahl { margin-top: var(--s5); border-top: 1px solid var(--schwarz); }
 .wahl > li { border-bottom: 1px solid var(--schwarz); }
-.wahl a { display: block; padding: var(--s4) 0; color: inherit; text-decoration: none; }
+.wahl > li > a { display: block; padding: var(--s4) 0; color: inherit; text-decoration: none; }
 .wahl strong { display: flex; justify-content: space-between; font-size: 1.3rem; line-height: 1.3; }
 .wahl strong::after { content: "→"; color: var(--blau); transition: transform .15s; }
 .wahl span { display: block; margin-top: var(--s1); }
