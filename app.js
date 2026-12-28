@@ -498,7 +498,7 @@ function seiteEinstellungen() {
       ${unklar.length ? `<ul>${unklar.map(id => `<li>${satz(FRAGE[id].text || FRAGE[id].m.q)}</li>`).join("")}</ul>
         <button class="knopf" id="kopieren">Liste kopieren</button><button class="knopf" id="leeren">Liste leeren</button>`
       : '<p class="klein">Tippe unter einer Begründung auf „Begründung unklar“, dann erscheint sie hier und du kannst die Liste zum Verbessern weitergeben.</p>'}</div>
-    <div class="feld"><b>Fortschritt</b><button class="knopf" id="reset">Fortschritt löschen</button></div>
+    <div class="feld"><b>Fortschritt</b><button class="knopf" id="export">Fortschritt kopieren</button><button class="knopf" id="reset">Fortschritt löschen</button></div>
     <div class="feld"><b>Über die Fragen</b>
       <p class="klein">${AUFGABEN.length} Aufgaben mit je drei Aussagen und ${MC.length} Multiple-Choice-Fragen. Offizielle Lösungen gibt es für die Prüfungen vom 9.2.2021, 13.1.2023, 31.1.2023, 17.3.2023, 17.1.2025, 31.1.2025 und 7.3.2025. Bei den anderen Terminen und den neuen Aufgaben sind die Lösungen selbst hergeleitet.</p>
       <p class="klein">Prüfungsaufgaben kommen oft in ähnlicher Form wieder. Solche Aufgaben werden bevorzugt, und unter der Begründung stehen die anderen Termine.</p>
@@ -511,6 +511,9 @@ function seiteEinstellungen() {
     };
     $("#leeren").onclick = () => { DB.flag = {}; speichern(); seiteEinstellungen(); };
   }
+  $("#export").onclick = async e => {
+    try { await navigator.clipboard.writeText(JSON.stringify(DB)); e.target.textContent = "Kopiert ✓"; } catch (err) { e.target.textContent = "Kopieren nicht möglich"; }
+  };
   $("#reset").onclick = () => frageStellen("Fortschritt löschen?", "Alle Antworten und Prüfungsergebnisse werden gelöscht. Das lässt sich nicht rückgängig machen.", "Löschen", "Behalten",
     () => { Object.assign(DB, { prog: {}, exams: [], letzte: null, lauf: null }); speichern(); location.hash = ""; });
 }
