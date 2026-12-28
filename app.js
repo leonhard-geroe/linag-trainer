@@ -267,7 +267,7 @@ function testFrage(sec) {
   }
   const wf = f.art === "wf";
   blatt.innerHTML = `<h1 class="nur-vorlesen">Schnelltest</h1>
-    <p class="klein ort">${f.sec} ${esc(TITEL[f.sec])}${nurFehler ? "<span>nur Fehler</span>" : ""}</p>
+    <p class="klein ort">${f.sec} ${esc(TITEL[f.sec])}<span>${nurFehler ? "nur Fehler · " : ""}<span class="nb">${f.id}</span></span></p>
     ${wf ? `<p class="angabe">${satz(f.a.stem)}</p><p class="aussage">${satz(f.text)}</p>` : `<p class="aussage">${satz(f.m.q)}</p>`}
     <div id="optionen"></div>
     <div class="hilfe" id="hilfe"><button class="link" id="tipp">Tipp</button></div>
@@ -358,7 +358,7 @@ const merkText = id => DB.flag[id] ? "Als unklar gemerkt ✓" : "Begründung unk
 function fussHtml(f, mitQuelle = true) {
   const q = mitQuelle && quelle(f);
   return `<div class="fuss"><button class="link" data-stoff="${f.sec}">${f.sec} nachschlagen</button>
-    <button class="link" data-merk="${f.id}" aria-pressed="${!!DB.flag[f.id]}">${merkText(f.id)}</button>${q ? `<p class="klein">${esc(q)}</p>` : ""}</div>`;
+    <button class="link" data-merk="${f.id}" aria-pressed="${!!DB.flag[f.id]}">${merkText(f.id)}</button><p class="klein">Code <span class="nb">${f.id}</span>${q ? ` · ${esc(q)}` : ""}</p></div>`;
 }
 function fussAktiv() {
   $$("[data-stoff]").forEach(b => b.onclick = () => nachschlagen(b.dataset.stoff));
